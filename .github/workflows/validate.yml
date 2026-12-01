@@ -117,11 +117,11 @@ jobs:
       - name: Summary
         run: echo "Tests route is ${{ steps.route.outputs.mode }}" >>"$GITHUB_STEP_SUMMARY"
 
-  pytest:
+  pytest-sqlite:
     needs: route
     if: ${{ !cancelled() && needs.route.outputs.mode != 'skip' }}
     timeout-minutes: 10
-    name: Pytest
+    name: Pytest SQLite
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -135,8 +135,8 @@ jobs:
       - name: Sync dependencies
         run: uv sync --all-extras
 
-      - name: Run pytest
-        run: uv run pytest --cov-branch --cov-report=xml:coverage-sqlite.xml --cov-fail-under=0
+      - name: Run pytest on SQLite
+        run: uv run pytest --ds=tests.settings --cov-branch --cov-report=xml:coverage-sqlite.xml --cov-fail-under=0
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
@@ -232,7 +232,7 @@ jobs:
         run: bash scripts/check-graph-distributions.sh '${{ matrix.python }}'
 
   coverage:
-    needs: [pytest, pytest-postgres]
+    needs: [pytest-sqlite, pytest-postgres]
     permissions:
       contents: read
     uses: BehindTheMusicTree/github-workflows/.github/workflows/coverage.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
@@ -243,18 +243,18 @@ jobs:
     timeout-minutes: 10
     name: Tests success
     if: always()
-    needs: [route, pytest, pytest-postgres, pure-graph, coverage]
+    needs: [route, pytest-sqlite, pytest-postgres, pure-graph, coverage]
     runs-on: ubuntu-latest
     steps:
       - name: All test jobs succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-        # `pytest`, `pytest-postgres` and `coverage` are skipped together when `route` skips (documentation-only PR);
+        # `pytest-sqlite`, `pytest-postgres` and `coverage` are skipped together when `route` skips (documentation-only PR);
         # `route` and `pure-graph` must always succeed.
         run: |
           jq -e '
             .route.result == "success" and .["pure-graph"].result == "success"
             and (if .route.outputs.mode == "skip"
-                 then ([.pytest, .["pytest-postgres"], .coverage] | all(.result == "skipped"))
-                 else ([.pytest, .["pytest-postgres"], .coverage] | all(.result == "success")) end)
+                 then ([.["pytest-sqlite"], .["pytest-postgres"], .coverage] | all(.result == "skipped"))
+                 else ([.["pytest-sqlite"], .["pytest-postgres"], .coverage] | all(.result == "success")) end)
           ' <<<"$NEEDS"
