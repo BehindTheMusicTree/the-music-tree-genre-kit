@@ -9,6 +9,13 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.74.2](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.74.1...v0.74.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **serializer:** allow null parent and type side as CriteriaSide ([#365](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/365)) ([1b9d485](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/1b9d4854c73129f9021b9810fb4908657616d5dd))
+
 ## [0.74.1](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.74.0...v0.74.1) (2026-12-01)
 
 
