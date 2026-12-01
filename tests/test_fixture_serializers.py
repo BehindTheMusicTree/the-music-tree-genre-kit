@@ -1,3 +1,5 @@
+from typing import get_type_hints
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -15,6 +17,7 @@ from the_music_tree_genre_kit.serializer.model.criteria.output.detailed_tracks i
     build_criteria_detailed_tracks_fields,
 )
 from the_music_tree_genre_kit.serializer.model.criteria.output.minimum import build_criteria_minimum_serializer
+from the_music_tree_genre_kit.serializer.model.criteria.output.side import CriteriaSideSerializerMixin
 from the_music_tree_genre_kit.serializer.model.criteria.output.simple import build_criteria_simple_serializer
 from the_music_tree_genre_kit.serializer.model.criteria.playlist.output.minimum import (
     build_criteria_playlist_minimum_serializer,
@@ -68,6 +71,19 @@ def test_criteria_simple_serializer(criteria_tree):
     assert data["name"] == "child"
     assert data["parent"]["uuid"] == str(root.uuid)
     assert data["parent"]["name"] == "root"
+
+
+def test_criteria_simple_serializer_allows_a_null_parent_for_roots(criteria_tree):
+    root, _child, _lineage_rel = criteria_tree
+
+    serializer_class = build_criteria_simple_serializer(Criteria)
+
+    assert serializer_class().fields["parent"].allow_null is True
+    assert serializer_class(root).data["parent"] is None
+
+
+def test_criteria_side_mixin_declares_the_criteria_side_enum():
+    assert get_type_hints(CriteriaSideSerializerMixin.get_side)["return"] == CriteriaSide | None
 
 
 def test_criteria_simple_serializer_resolves_side_from_genre_mti_subtype(db):

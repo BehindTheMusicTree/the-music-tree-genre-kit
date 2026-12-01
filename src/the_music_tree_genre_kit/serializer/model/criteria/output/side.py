@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from the_music_tree_genre_kit.criteria.CriteriaSide import CriteriaSide
+
 
 class CriteriaSideSerializerMixin:
     """
@@ -23,9 +25,9 @@ class CriteriaSideSerializerMixin:
     wikidata_id = serializers.SerializerMethodField()
     _declared_fields = {"side": side, "wikidata_id": wikidata_id}
 
-    def get_side(self, obj) -> str | None:
+    def get_side(self, obj) -> CriteriaSide | None:
         genre = getattr(obj, "genre", None)
-        return genre.side if genre else None
+        return CriteriaSide(genre.side) if genre and genre.side else None
 
     def get_wikidata_id(self, obj) -> str | None:
         genre = getattr(obj, "genre", None)

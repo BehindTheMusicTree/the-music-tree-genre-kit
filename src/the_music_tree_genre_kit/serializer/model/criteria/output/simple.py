@@ -40,7 +40,8 @@ def build_criteria_simple_serializer(
     )
 
     class CriteriaSimpleSerializer(EagerLoadingMixin, *bases):
-        parent = minimum_serializer_class()
+        # Root criteria have no parent.
+        parent = minimum_serializer_class(allow_null=True)
         primary_parents = minimum_serializer_class(many=True, read_only=True)
         secondary_parents = minimum_serializer_class(many=True, read_only=True)
 
