@@ -9,6 +9,13 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.74.1](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.74.0...v0.74.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** require graph 0.8.0 ([#360](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/360)) ([0ecb1c6](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/0ecb1c60481737f6bbac35daf6d0d22a9e938389))
+
 ## [0.74.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.73.2...v0.74.0) (2026-12-01)
 
 
