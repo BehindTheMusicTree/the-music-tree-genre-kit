@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.7.0...graph-v0.8.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **genre-graph:** contract 6, isOverview replaces kind ([#356](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/356))
+
+### Features
+
+* **genre-graph:** contract 6, isOverview replaces kind ([#356](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/356)) ([e5f626e](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/e5f626e8edfa079a89bd1449389c4a117c4ecab0))
+
 ## [0.7.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.6.1...graph-v0.7.0) (2026-11-26)
 
 
