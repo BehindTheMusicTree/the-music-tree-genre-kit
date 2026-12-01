@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   lint:
+    timeout-minutes: 10
     name: Lint
     runs-on: ubuntu-latest
     steps:
@@ -55,6 +56,7 @@ jobs:
         run: uv run mypy src packages/genre-graph/src
 
   migration-check:
+    timeout-minutes: 10
     name: Fixture makemigrations check
     runs-on: ubuntu-latest
     env:
@@ -76,6 +78,7 @@ jobs:
         run: uv run django-admin makemigrations fixture_app the_music_tree_genre_kit --check --dry-run
 
   pytest:
+    timeout-minutes: 10
     name: Pytest
     runs-on: ubuntu-latest
     steps:
@@ -101,6 +104,7 @@ jobs:
           if-no-files-found: error
 
   pytest-postgres:
+    timeout-minutes: 10
     name: Pytest PostgreSQL (${{ matrix.driver.name }})
     strategy:
       fail-fast: false
@@ -158,6 +162,7 @@ jobs:
           if-no-files-found: error
 
   pure-graph:
+    timeout-minutes: 10
     name: Pure graph Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     strategy:
@@ -186,11 +191,12 @@ jobs:
     needs: [pytest, pytest-postgres]
     permissions:
       contents: read
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/coverage.yml@18b90bc9c64b9abab0a86e7ea74f65acac93aec1 # v6.6.0
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/coverage.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
     with:
       line: 85
 
   tests-success:
+    timeout-minutes: 10
     name: Tests success
     if: always()
     needs: [pytest, pytest-postgres, pure-graph, coverage]

@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: write
     # The same github-workflows commit SHA (v6.6.0) is pinned for every job below.
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@18b90bc9c64b9abab0a86e7ea74f65acac93aec1 # v6.6.0
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
     with:
       app-id: ${{ vars.RELEASE_APP_ID }}
       release-policy-path: .github/genre-graph-release-policy.json
@@ -24,7 +24,7 @@ jobs:
     needs: tag-graph
     # The tag is empty when this push carries no graph release; skipped dependents are handled below.
     if: needs.tag-graph.outputs.tag != ''
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/publish-python.yml@18b90bc9c64b9abab0a86e7ea74f65acac93aec1 # v6.6.0
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/publish-python.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
     with:
       release-tag: ${{ needs.tag-graph.outputs.tag }}
       package-name: the-music-tree-genre-graph
@@ -33,6 +33,7 @@ jobs:
       python-version: "3.12"
       artifact-name: genre-graph-distributions
   publish-graph:
+    timeout-minutes: 10
     needs: [tag-graph, build-graph]
     if: needs.tag-graph.outputs.tag != ''
     runs-on: ubuntu-latest
@@ -74,6 +75,7 @@ jobs:
           REGISTRY: ${{ needs.build-graph.outputs.registry }}
         run: python3 foundation/release/python-artifact.py verify the-music-tree-genre-graph "$VERSION" dist --registry "$REGISTRY"
   verify-public-dependency:
+    timeout-minutes: 10
     needs: [tag-graph, publish-graph]
     # Without a graph tag (root-only release) publish-graph is skipped by design. With one, it must have succeeded:
     # a failed build-graph also leaves publish-graph "skipped", so its result alone cannot tell the cases apart.
@@ -122,7 +124,7 @@ jobs:
     # contents: write lets release-tag.yml publish the GitHub Release once the dependency is verified.
     permissions:
       contents: write
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@18b90bc9c64b9abab0a86e7ea74f65acac93aec1 # v6.6.0
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
     with:
       app-id: ${{ vars.RELEASE_APP_ID }}
       release-policy-path: .github/release-policy.json
@@ -134,7 +136,7 @@ jobs:
     # success, so a real upstream failure still blocks the release PR reconciliation until rerun.
     needs: [tag-graph, tag-root]
     if: ${{ !cancelled() && needs.tag-graph.result == 'success' && needs.tag-root.result == 'success' }}
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@18b90bc9c64b9abab0a86e7ea74f65acac93aec1 # v6.6.0
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
     with:
       app-id: ${{ vars.RELEASE_PR_APP_ID }}
       # Publishes with no human review: the release PR merges once the required checks pass.
