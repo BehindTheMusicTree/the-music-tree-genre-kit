@@ -2,7 +2,7 @@
 
 Reads `git diff --no-renames -z --name-status` on stdin (a rename lists its old path as a deletion and its new path
 as an addition) and prints `mode=skip` or `mode=full`. Skip only when every path is explicitly known to have no effect
-on `pytest`, `pytest-postgres` and `coverage`; anything unknown, an empty input or a mixed diff runs in full.
+on `pytest-sqlite`, `pytest-postgres` and `coverage`; anything unknown, an empty input or a mixed diff runs in full.
 Stdlib only: runs on the runner's system python.
 Add a path here only after checking that `tests/`, `pyproject.toml`, `packages/genre-graph/pyproject.toml` and what
 they import do not read it.
