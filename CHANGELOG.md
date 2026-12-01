@@ -9,6 +9,17 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.74.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.73.2...v0.74.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **genre-graph:** contract 6, isOverview replaces kind ([#356](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/356))
+
+### Features
+
+* **genre-graph:** contract 6, isOverview replaces kind ([#356](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/356)) ([e5f626e](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/e5f626e8edfa079a89bd1449389c4a117c4ecab0))
+
 ## [0.73.2](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.73.1...v0.73.2) (2026-11-27)
 
 
