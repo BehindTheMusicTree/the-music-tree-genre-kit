@@ -1132,7 +1132,7 @@ def test_direct_sql_assignment_mutations_invalidate_reviewed_tokens(dataset, mut
 
 def test_restore_older_revision_requires_explicit_retirement_for_added_identity(dataset, payload):
     added = deepcopy(payload)
-    added["nodes"].append({"id": ref("added"), "name": "Added", "kind": "genre"})
+    added["nodes"].append({"id": ref("added"), "name": "Added", "isOverview": False})
     added["globalRoots"].append({"nodeId": ref("added"), "provenance": provenance("added-root")})
     updated = replace_graph(key=dataset.key, payload=added, expected_revision=dataset.revision)
     permanent = updated.nodes.get(identity=ref("added"))
@@ -1368,7 +1368,7 @@ def test_merge_graph_nodes_is_idempotent_and_checks_the_revision(dataset):
 
 
 def test_merge_graph_nodes_rejects_an_invalid_merge_without_writing(dataset):
-    with pytest.raises(GraphValidationError, match="different kinds"):
+    with pytest.raises(GraphValidationError, match="an overview and a non-overview"):
         storage.merge_graph_nodes(
             key=dataset.key,
             source=ref("dub"),

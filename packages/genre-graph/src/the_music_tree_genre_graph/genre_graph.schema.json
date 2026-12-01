@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/src/the_music_tree_genre_kit/schemas/genre_graph.schema.json",
-  "title": "Semantic genre graph, contract 5",
+  "title": "Semantic genre graph, contract 6",
   "type": "object",
   "required": [
     "contractVersion",
@@ -15,7 +15,7 @@
     "contractVersion": {
       "type": "integer",
       "enum": [
-        5
+        6
       ]
     },
     "curationExportedOn": {
@@ -75,7 +75,7 @@
       "required": [
         "id",
         "name",
-        "kind"
+        "isOverview"
       ],
       "additionalProperties": false,
       "properties": {
@@ -86,11 +86,8 @@
           "type": "string",
           "minLength": 1
         },
-        "kind": {
-          "enum": [
-            "genre",
-            "overview"
-          ]
+        "isOverview": {
+          "type": "boolean"
         },
         "overviewType": {
           "enum": [
@@ -179,8 +176,8 @@
         {
           "if": {
             "properties": {
-              "kind": {
-                "const": "overview"
+              "isOverview": {
+                "const": true
               }
             }
           },

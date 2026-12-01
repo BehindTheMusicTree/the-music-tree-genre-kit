@@ -9,18 +9,18 @@ consumers are ready.
 
 ## Identities and relations
 
-`contractVersion` (5; contract 4 is rejected with "Invalid graph contract"), `curationExportedOn`, `nodes`, `relations` and `globalRoots`
+`contractVersion` (6; contracts 4 and 5 are rejected with "Invalid graph contract"), `curationExportedOn`, `nodes`, `relations` and `globalRoots`
 are required. An explicitly empty root list is valid; a missing
 configuration fails. Identities are QIDs or persistent `LOCAL:` identities,
-independent of the label and of the display parent. Nodes are `genre` or `overview`.
+independent of the label and of the display parent. Every node carries a required boolean `isOverview`; a node with `isOverview: false` is a genre, and the overview fields (`overviewType`, `overviewProvenance`, `isUmbrella`) are accepted only when it is `true`.
 
 | Child → parent relation | Scope | Role |
 | --- | --- | --- |
-| `classification` | Genre → genre, genre → overview, overview → overview | A genre target is the lineage; an overview target is geography |
-| `derivation` | Genre → genre, acyclic | Historical filiation; descriptive, no access |
-| `influence` | Genre → genre, acyclic | Influence; descriptive, no access |
+| `classification` | Non-overview → non-overview, non-overview → overview, overview → overview | A genre target is the lineage; an overview target is geography |
+| `derivation` | Non-overview → non-overview, acyclic | Historical filiation; descriptive, no access |
+| `influence` | Non-overview → non-overview, acyclic | Influence; descriptive, no access |
 
-An overview cannot be classified under a genre. `parents`, `children`, `ancestors`
+An overview cannot be classified under a non-overview genre. `parents`, `children`, `ancestors`
 and `descendants` take a view name:
 
 | View | Content |
@@ -38,7 +38,7 @@ classification alone yields no influence. `classification` and `derivation` may
 coexist on the same directed pair. Only a lineage edge counts toward
 classification parent cardinality and grants access to the parent.
 
-Use `the-music-tree-genre-graph` 0.7.0 or later with this contract. Upgrade the graph
+Use `the-music-tree-genre-graph` 0.8.0 or later with this contract. Upgrade the graph
 package explicitly if it is resolved independently of the Django kit. Regenerate
 older snapshots that pair derivation with explicit influence before validating them
 with the new runtime. Replay an affected archived revision under its original
@@ -50,7 +50,7 @@ A regional expression is a regional genre classified under its style. This
 classification replaces the former `expression_style` relation. Contract 4
 removed `anchoring` and the `expression` node kind; contract 5 replaces
 `regional_membership` with `classification` to an overview and renames
-`canonicalRoots` to `globalRoots` and the `canonical` state to `global`.
+`canonicalRoots` to `globalRoots` and the `canonical` state to `global`. Contract 6 replaces the node `kind` by the required boolean `isOverview`; an overview is always `regional` and is its own region.
 
 Relations and global roots carry `decisionId`, `source` and `rationale`.
 `displayParentId`, when present, designates a classification parent (or an
@@ -69,7 +69,7 @@ All values are computed, in classification order (parents first). A supplied
    classification parents; otherwise empty.
 3. **State** (`GenreGraph.state`): `regional` when `R(n)` is non-empty; `global` when
    `R(n)` is empty and `n` is a listed root or all its parents are global. Anything
-   else is rejected ("genre without region or root"). Overviews have no state. A genre
+   else is rejected ("genre without region or root"). An overview is always `regional` (`R(overview) = {overview}`); it is never a parent in the lineage view. A genre
    without region that has both global and regional parents is regional.
 4. **Edge kind** (`GenreGraph.edge_kind(child, parent)`), with `r ⊑ s` meaning `r = s` or
    `s` is a regional-membership ancestor of `r`:
@@ -256,7 +256,7 @@ Migration `0023` replaces the scopes `all`, `canonical` and `regional` with `res
 `extended` and `expressions` and drops the old access rows. It does not convert stored payloads:
 datasets and archived revisions stay in their earlier contract, the migration logs a warning per
 dataset, and `merge_graph_nodes` and `restore_graph` fail with "re-import required". Re-import each
-graph with `replace_graph` in contract 5 (until then `select_tracks` finds no descendants); the
+graph with `replace_graph` in contract 6 (until then `select_tracks` finds no descendants); the
 identities that contract 4 removes (`expression` nodes, `anchoring` relations) need explicit
 retirements. A genre with no region of its own and several regional parents has a `restricted`
 edge to each of them, as the classification rule computes per edge. With `include_descendants=False`,
@@ -267,6 +267,11 @@ and contract 5 in place, without changing their revision tokens, and renames the
 node column `canonical_state` to `state`. It briefly drops the revision immutability
 trigger and recreates it. The reverse direction is not validated: a contract 5 graph
 with both `influence` and `classification` on one pair is invalid in contract 4.
+
+Migration `0027` converts stored datasets and archived revisions from contract 5 to
+contract 6 in place (`kind` becomes `isOverview`), sets the `state` of overview nodes to
+`regional` and makes the column non-null. Reversing it restores `kind` and sets the state of
+the overviews of each dataset back to `NULL`.
 The criteria tree name `canonical` is now `global`; the criteria table belongs to the
 consumer, which needs its own migration (see the fixture application's `0027`).
 
@@ -279,3 +284,16 @@ populated: flattening several pieces of evidence would destroy provenance.
 Application-level restoration of the graph and attributions remains a forward
 operation; a physical return to the earlier schema requires a database backup
 taken before migration.
+
+## Categories
+
+The payload and `GenreGraph` expose no category; the terms below are derived from `isOverview`,
+`state` and the lineage edges, and are used in documentation and by consumers.
+
+- **global**: `state == "global"`.
+- **overview**: `isOverview`; always `regional`.
+- **expression** (transitive): a regional non-overview genre whose lineage, itself or an ancestor
+  through `lineage` edges, carries at least one `expression` edge. French country is an expression
+  of Country, and Belgian rap, under French rap, inherits the expression of Rap.
+- **vernacular**: a regional non-overview genre whose whole lineage stays `restricted`
+  (Country as a member of the USA, Bluegrass under Country, fado).

@@ -23,7 +23,7 @@ def overview(identity, name, umbrella):
     return {
         "id": identity,
         "name": name,
-        "kind": "overview",
+        "isOverview": True,
         "overviewType": "historical",
         "overviewProvenance": provenance(),
         "isUmbrella": umbrella,
@@ -49,7 +49,7 @@ def test_r19_all_observed_additional_children_drive_umbrella_validation(case):
             {
                 "id": child["id"],
                 "name": child["label"],
-                "kind": "genre",
+                "isOverview": False,
                 "displayParentId": other,
             }
         )
@@ -58,7 +58,7 @@ def test_r19_all_observed_additional_children_drive_umbrella_validation(case):
             for destination in (parent, other)
         )
     payload = {
-        "contractVersion": 5,
+        "contractVersion": 6,
         "curationExportedOn": "2026-11-14T00:00:00Z",
         "nodes": nodes,
         "relations": edges,
@@ -83,9 +83,9 @@ def test_r03_all_four_child_roles_and_display_positions(child_kind, additional):
     if child_kind in {"predecessor", "territory"}:
         child_node.update(overview(child, "Child", False))
     elif child_kind == "genre":
-        child_node.update(kind="genre")
+        child_node.update(isOverview=False)
     else:
-        child_node.update(kind="genre")
+        child_node.update(isOverview=False)
     nodes.append(child_node)
     edges = [{"childId": child, "parentId": parent, "type": "classification", "provenance": provenance()}]
     roots = []
@@ -93,12 +93,12 @@ def test_r03_all_four_child_roles_and_display_positions(child_kind, additional):
         nodes.append(overview(other, "Other parent", True))
         edges.append({**edges[0], "parentId": other})
     if child_kind == "expression":
-        nodes.append({"id": style, "name": "Style", "kind": "genre"})
+        nodes.append({"id": style, "name": "Style", "isOverview": False})
         roots.append({"nodeId": style, "provenance": provenance()})
         edges.append({"childId": child, "parentId": style, "type": "classification", "provenance": provenance()})
     graph = GenreGraph(
         {
-            "contractVersion": 5,
+            "contractVersion": 6,
             "curationExportedOn": "2026-11-14T00:00:00Z",
             "nodes": nodes,
             "relations": edges,

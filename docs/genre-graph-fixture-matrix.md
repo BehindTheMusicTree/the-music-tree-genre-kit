@@ -8,12 +8,14 @@ Contract 4 mapping: `expression_style` edges became `classification` edges from 
 
 Contract 5 mapping: `regional_membership` became `classification` to an overview, `canonicalRoots` became `globalRoots` and the `canonical` genre state became `global`. Rows below use `global` for the state and otherwise keep their original wording; backticked scope names are the historical ones.
 
+Contract 6 mapping: the node `kind` became the required boolean `isOverview`, and an overview is `regional` with itself as its only region.
+
 | ID | Fixture | Attendu |
 | --- | --- | --- |
 | C01 | Genre outside every listed root, with and without a region | Regional genre reaching no overview rejected; listing it as a root makes it global |
-| C02 | Listed root, classification descendants, expressions, overviews | Descendants global; regional genres `regional`; other kinds no state; order, labels and display parents change nothing |
+| C02 | Listed root, classification descendants, expressions, overviews | Descendants global; regional genres and overviews `regional`; order, labels and display parents change nothing |
 | C03 | Genre with one global and one regional classification parent | Rejected with one witness edge per parent |
-| C04 | Unknown, duplicate, non-genre or classified global root; removed `boundaries`, `canonicalState`, `isUnacceptedRoot` | Fail explicitly with the offending identity |
+| C04 | Unknown, duplicate, overview or classified global root; removed `boundaries`, `canonicalState`, `isUnacceptedRoot` | Fail explicitly with the offending identity |
 | C05 | Missing `globalRoots` versus explicit empty list; classification cycle | Missing fails; empty is valid and has no global genre; cycle fails with its path |
 | M01 | Global Dub plus Jamaican, French and British dub expressions, with disjoint song fixtures | Global inclusive access reaches all three; each regional selection reaches only its justified population |
 | M02 | "Dub" displayed under Jamaica and "Dub" in the global tree | Equal labels do not collapse scopes; Jamaican view never becomes worldwide Dub |

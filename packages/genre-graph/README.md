@@ -11,7 +11,7 @@ schema = load_genre_graph_schema()
 ```
 
 The package owns the bundled JSON Schema, global-root evaluation, node merging (`GenreGraph.merged`), typed
-`lineage`/`membership` views of `classification`, computed `restricted`/`expression` lineage edges (contract 5),
+`lineage`/`membership` views of `classification`, computed `restricted`/`expression` lineage edges (contract 6),
 scoped selections (`restricted`, `extended`, `expressions`) and attribution normalization.
 Global roots, regions and display parents remain distinct.
 Structural examples do not approve editorial roots or memberships.

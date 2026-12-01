@@ -31,14 +31,14 @@ def node(payload, key):
 
 
 def genre(key):
-    return {"id": ref(key), "name": key, "kind": "genre"}
+    return {"id": ref(key), "name": key, "isOverview": False}
 
 
 def overview(key, umbrella=True, overview_type="current"):
     return {
         "id": ref(key),
         "name": key,
-        "kind": "overview",
+        "isOverview": True,
         "overviewType": overview_type,
         "overviewProvenance": provenance(key),
         "isUmbrella": umbrella,
@@ -52,7 +52,8 @@ def test_c02_state_and_edge_kinds(payload):
     for key in ["breton-rock", "french-reggae", "french-reggae-child", "french-dub", "jamaican-roots"]:
         assert graph.state(ref(key)) == "regional"
     for key in ["jamaica", "france"]:
-        assert graph.state(ref(key)) is None
+        assert graph.state(ref(key)) == "regional"
+        assert graph.regions(ref(key)) == {ref(key)}
     assert graph.regions(ref("french-reggae-child")) == {ref("france")}
     assert graph.regions(ref("breton-rock")) == {ref("brittany"), ref("france")}
     assert graph.edge_kind(ref("dub"), ref("reggae")) == "restricted"
@@ -122,7 +123,7 @@ def test_c03_broader_than_one_parent_but_inside_another_is_accepted(payload):
     [
         ("unknown", "Unknown global root"),
         ("reggae", "Duplicate global root"),
-        ("france", "not a genre"),
+        ("france", "Global root is an overview"),
         ("roots", "has a classification parent"),
     ],
 )
@@ -143,14 +144,14 @@ def test_c04_listed_root_cannot_be_a_regional_member(payload):
 def test_c05_explicit_empty_roots_is_valid():
     graph = GenreGraph(
         {
-            "contractVersion": 5,
+            "contractVersion": 6,
             "curationExportedOn": "2026-11-14T00:00:00Z",
             "globalRoots": [],
             "relations": [],
             "nodes": [overview("lonely")],
         }
     )
-    assert graph.state(ref("lonely")) is None
+    assert graph.state(ref("lonely")) == "regional"
 
 
 def test_b09_e05_order_labels_and_display_do_not_choose_state(payload):
@@ -274,7 +275,7 @@ def access_ancestors(graph, start):
             if parent not in found:
                 found.add(parent)
                 pending.append(parent)
-    regions = set(graph.regions(start)) if graph.node(start)["kind"] == "genre" else {start}
+    regions = set(graph.regions(start)) if not graph.node(start)["isOverview"] else {start}
     pending = list(regions)
     while pending:
         current = pending.pop()
@@ -556,7 +557,7 @@ def test_r17_goryeo_child_with_another_display_parent_is_not_a_leaf(payload):
             {
                 "id": ref(key),
                 "name": label,
-                "kind": "overview",
+                "isOverview": True,
                 "overviewType": "historical",
                 "overviewProvenance": provenance(key),
                 "isUmbrella": umbrella,
@@ -582,7 +583,7 @@ def test_r18_named_structural_witnesses_reuse_one_identity_with_parallel_parents
         {
             "id": ref(key),
             "name": key,
-            "kind": "overview",
+            "isOverview": True,
             "overviewType": "historical",
             "overviewProvenance": provenance(key),
             "isUmbrella": False,
@@ -689,7 +690,7 @@ def test_merged_rejects_cycles_kinds_and_unknown_target(payload):
     graph = GenreGraph(payload)
     with pytest.raises(GraphValidationError, match="Cycle in regional membership"):
         graph.merged(ref("world"), ref("brittany"), merge_provenance())
-    with pytest.raises(GraphValidationError, match="different kinds"):
+    with pytest.raises(GraphValidationError, match="an overview and a non-overview"):
         graph.merged(ref("dub"), ref("jamaica"), merge_provenance())
     with pytest.raises(GraphValidationError, match="Unknown merge target"):
         graph.merged(ref("dub"), ref("nowhere"), merge_provenance())
@@ -857,3 +858,32 @@ def test_d03_descriptive_cycle_is_rejected(payload, kind):
     payload["relations"] += [relation("dub", "french-dub", kind), relation("french-dub", "dub", kind)]
     with pytest.raises(GraphValidationError, match=f"Cycle in {kind}"):
         GenreGraph(payload)
+
+
+def test_contract_6_requires_is_overview_on_every_node(payload):
+    del node(payload, "dub")["isOverview"]
+    with pytest.raises(GraphValidationError, match=r"Invalid graph contract at nodes\.\d+"):
+        GenreGraph(payload)
+
+
+def test_contract_5_is_rejected(payload):
+    payload["contractVersion"] = 5
+    with pytest.raises(GraphValidationError, match="Invalid graph contract"):
+        GenreGraph(payload)
+
+
+def test_genre_cannot_carry_overview_fields(payload):
+    node(payload, "dub")["overviewType"] = "current"
+    with pytest.raises(GraphValidationError, match="Invalid graph contract"):
+        GenreGraph(payload)
+
+
+def test_overview_cannot_be_classified_under_a_genre(payload):
+    payload["relations"].append(relation("france", "dub"))
+    with pytest.raises(GraphValidationError, match="cannot be classified under a non-overview genre"):
+        GenreGraph(payload)
+
+
+def test_state_rejects_an_unknown_identity(payload):
+    with pytest.raises(KeyError):
+        GenreGraph(payload).state(ref("nowhere"))
