@@ -23,6 +23,10 @@
           "type": "toml",
           "path": "/uv.lock",
           "jsonpath": "$.package[?(@.name.value=='the-music-tree-genre-graph')].version"
+        },
+        {
+          "type": "generic",
+          "path": "/pyproject.toml"
         }
       ]
     }

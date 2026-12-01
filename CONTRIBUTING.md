@@ -118,8 +118,9 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 4. Pin the dependency on `the-music-tree-api-kit` to a tag, never a raw commit SHA — see the `v0.2.1` changelog entry for why.
 5. Consumers (`grow-the-music-tree-api`, `hear-the-music-tree-api`) re-pin their dependency on this package to the new tag.
 
-The kit's range on `the-music-tree-genre-graph` must contain the graph version (checked by the `Lint`
-job). Do not create or push tags locally.
+The kit's `the-music-tree-genre-graph~=X.Y.Z` requirement must contain the graph version (checked by the `Lint`
+job). Each graph release PR rewrites it to the new graph version through the `x-release-please-version` annotation;
+do not edit it by hand. Do not create or push tags locally.
 
 ## License & Attribution
 
