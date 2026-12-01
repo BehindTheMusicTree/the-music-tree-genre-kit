@@ -36,9 +36,9 @@ class GenreGraph:
 
     ``classification`` relations split by target into two views: ``lineage`` (genre under genre)
     and ``membership`` (genre or overview under overview); ``classification`` is their union. Each
-    genre has regions (``regions``): its own overviews by membership or, when it has none, those
-    inherited from its regional lineage parents. A genre with regions is regional; without, it is
-    global and must descend from a listed global root. A lineage edge is computed as restricted
+    non-overview genre has regions (``regions``): its own overviews by membership or, when it has none,
+    those inherited from its regional lineage parents. A genre with regions is regional; without, it is
+    global and must descend from a listed global root. An overview is always regional and is its own region. A lineage edge is computed as restricted
     (the child stays inside the parent's region) or an expression (the child leaves it, or a
     regional genre sits under a global one). ``derivation`` and ``influence`` are descriptive only.
     """
@@ -107,15 +107,18 @@ class GenreGraph:
             child, parent, kind = relation["childId"], relation["parentId"], relation["type"]
             if child not in self._nodes or parent not in self._nodes:
                 raise GraphValidationError(f"Missing {kind} reference: {child} -> {parent}")
-            child_kind, parent_kind = self._nodes[child]["kind"], self._nodes[parent]["kind"]
+            child_ov, parent_ov = self._is_overview(child), self._is_overview(parent)
             if kind == "classification":
-                if parent_kind == "overview":
+                if parent_ov:
                     views = ("membership",)
-                elif child_kind == parent_kind == "genre":
+                elif not child_ov:
                     views = ("lineage",)
                 else:
-                    raise GraphValidationError(f"Invalid classification scope: {child} -> {parent}")
-            elif child != parent and child_kind == parent_kind == "genre":
+                    raise GraphValidationError(
+                        f"Invalid classification scope: an overview cannot be classified under a non-overview genre: "
+                        f"{child} -> {parent}"
+                    )
+            elif child != parent and not child_ov and not parent_ov:
                 views = ()
             else:
                 raise GraphValidationError(f"Invalid {kind} scope: {child} -> {parent}")
@@ -124,13 +127,23 @@ class GenreGraph:
             for view in (kind, *views):
                 self._relations[view][child].add(parent)
 
-    def state(self, node_id: str) -> str | None:
-        """``global`` or ``regional`` for a genre, ``None`` for an overview."""
-        return self._state.get(node_id)
+    def _is_overview(self, node_id: str) -> bool:
+        return self._nodes[node_id]["isOverview"]
+
+    def state(self, node_id: str) -> str:
+        """``global`` or ``regional``; an overview is always ``regional``."""
+        if self._is_overview(node_id):
+            return "regional"
+        return self._state[node_id]
 
     def regions(self, node_id: str) -> frozenset[str]:
-        """The overviews a genre belongs to: its own, or those inherited from its regional parents."""
-        return self._regions.get(node_id, frozenset())
+        """The overviews a genre belongs to: its own, or those inherited from its regional parents.
+
+        An overview is its own region.
+        """
+        if self._is_overview(node_id):
+            return frozenset({node_id})
+        return self._regions[node_id]
 
     def edge_kind(self, child: str, parent: str) -> str:
         """``restricted`` or ``expression`` for a lineage edge."""
@@ -177,8 +190,8 @@ class GenreGraph:
                 raise GraphValidationError(f"Unknown global root: {node}")
             if node in roots:
                 raise GraphValidationError(f"Duplicate global root: {node}")
-            if self._nodes[node]["kind"] != "genre":
-                raise GraphValidationError(f"Global root is not a genre: {node}")
+            if self._is_overview(node):
+                raise GraphValidationError(f"Global root is an overview: {node}")
             if self._relations["lineage"][node]:
                 raise GraphValidationError(f"Global root has a classification parent: {node}")
             if self._relations["membership"][node]:
@@ -194,7 +207,7 @@ class GenreGraph:
         state: dict[str, str] = {}
         edge_kind: dict[tuple[str, str], str] = {}
         for node in self.classification_order:
-            if self._nodes[node]["kind"] != "genre":
+            if self._is_overview(node):
                 continue
             parents = sorted(lineage[node])
             own = regional[node]
@@ -241,7 +254,7 @@ class GenreGraph:
 
     def _validate_overviews(self) -> None:
         for node, data in self._nodes.items():
-            if data["kind"] == "overview":
+            if data["isOverview"]:
                 expected = data["overviewType"] == "current" or bool(self.children(node, "membership"))
                 if data["isUmbrella"] != expected:
                     raise GraphValidationError(f"Contradictory isUmbrella on {node}: expected {expected}")
@@ -297,7 +310,7 @@ class GenreGraph:
         access: dict[str, frozenset[str]] = {}
         for node in self._nodes:
             found = set(lineage[node])
-            if self._nodes[node]["kind"] == "genre":
+            if not self._is_overview(node):
                 for region in self._regions[node]:
                     found.add(region)
                     found.update(self._regional_ancestors[region])
@@ -376,8 +389,8 @@ class GenreGraph:
             return self
         if source == target:
             raise GraphValidationError(f"Cannot merge a node into itself: {source}")
-        if self._nodes[source]["kind"] != self._nodes[target]["kind"]:
-            raise GraphValidationError(f"Cannot merge nodes of different kinds: {source} -> {target}")
+        if self._is_overview(source) != self._is_overview(target):
+            raise GraphValidationError(f"Cannot merge an overview and a non-overview: {source} -> {target}")
         payload = self.to_payload()
 
         def remap(node: str) -> str:
@@ -408,7 +421,7 @@ class GenreGraph:
                     del node["displayParentId"]
                 else:
                     node["displayParentId"] = target
-            if node["id"] == target and node["kind"] == "overview":
+            if node["id"] == target and node["isOverview"]:
                 node["isUmbrella"] = node["overviewType"] == "current" or any(
                     r["type"] == "classification" and r["parentId"] == target for r in relations
                 )

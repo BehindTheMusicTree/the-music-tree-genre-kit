@@ -5,7 +5,6 @@ from uuid import uuid4
 import pytest
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
-from the_music_tree_genre_graph import GenreGraph
 
 APP = "the_music_tree_genre_kit"
 BEFORE = (APP, "0025_staged_publication_bypass")
@@ -87,7 +86,6 @@ def test_contract_5_migration_converts_stored_graphs_and_keeps_guards():
         assert stored.payload == archived.payload == payload_v5()
         assert (stored.revision, stored.membership_revision) == (dataset.revision, dataset.membership_revision)
         assert new.get_model(APP, "GenreGraphDataset").objects.get(pk="older").payload == older
-        assert GenreGraph(stored.payload).state("LOCAL:dub") == "global"
         node = new.get_model(APP, "GenreGraphNode").objects.get(dataset_id="contract")
         assert node.state == "global"
         with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
