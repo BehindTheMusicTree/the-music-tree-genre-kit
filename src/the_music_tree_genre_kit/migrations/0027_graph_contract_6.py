@@ -60,19 +60,27 @@ def _convert(apps, schema_editor, convert):
 
 
 def payloads_forward(apps, schema_editor):
-    _convert(apps, schema_editor, to_v5)
-
-
-def payloads_backward(apps, schema_editor):
-    _convert(apps, schema_editor, to_v4)
-
-
-def payloads_forward(apps, schema_editor):
     _convert(apps, schema_editor, to_v6)
 
 
 def payloads_backward(apps, schema_editor):
     _convert(apps, schema_editor, to_v5)
+
+
+def _set_state_not_null(schema_editor, not_null):
+    # SQLite would remake the table to change nullability and drop the triggers that guard it (0017-0025), which
+    # live in raw SQL outside Django's state. The model enforces NOT NULL there; PostgreSQL alters the column in place.
+    if schema_editor.connection.vendor == "postgresql":
+        action = "SET" if not_null else "DROP"
+        schema_editor.execute(f"ALTER TABLE {P}genregraphnode ALTER COLUMN state {action} NOT NULL")
+
+
+def state_not_null_forward(apps, schema_editor):
+    _set_state_not_null(schema_editor, True)
+
+
+def state_not_null_backward(apps, schema_editor):
+    _set_state_not_null(schema_editor, False)
 
 
 def states_forward(apps, schema_editor):
@@ -97,6 +105,11 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(states_forward, states_backward),
-        migrations.AlterField(model_name="genregraphnode", name="state", field=models.CharField(max_length=16)),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AlterField(model_name="genregraphnode", name="state", field=models.CharField(max_length=16))
+            ],
+            database_operations=[migrations.RunPython(state_not_null_forward, state_not_null_backward)],
+        ),
         migrations.RunPython(payloads_forward, payloads_backward),
     ]
