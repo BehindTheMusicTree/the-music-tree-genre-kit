@@ -9,6 +9,13 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.74.3](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.74.2...v0.74.3) (2026-12-02)
+
+
+### Documentation
+
+* **readme:** point the test badge at validate.yml ([#367](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/367)) ([82ef328](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/82ef3288fde30caca50fd9c11bf37dad3d402e8d))
+
 ## [0.74.2](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.74.1...v0.74.2) (2026-12-01)
 
 
