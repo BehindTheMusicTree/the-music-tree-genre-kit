@@ -20,5 +20,11 @@
   ],
   "skip_suffixes": [
     ".md"
+  ],
+  "build_inputs": [
+    "README.md",
+    "packages/genre-graph/README.md",
+    "LICENSE",
+    "packages/genre-graph/LICENSE"
   ]
 }
