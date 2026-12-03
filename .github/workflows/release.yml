@@ -2,19 +2,26 @@ name: Release
 on:
   push:
     branches: [main]
+  # Recovery when GitHub created no run for a release push: replays that push's validation on the given commit.
+  workflow_dispatch:
+    inputs:
+      release-commit:
+        description: Full SHA of the release commit on main whose push produced no run
+        type: string
+        required: true
 permissions:
   contents: read
 # One run per pushed commit, never cancelled or replaced: a replaced run could drop a pending release bump.
 concurrency:
-  group: release-${{ github.sha }}
+  group: release-${{ inputs.release-commit || github.sha }}
   cancel-in-progress: false
 # Recover from a failed job with "Re-run failed jobs"; prepare only uploads the files still missing.
 jobs:
   tag-graph:
     permissions:
       contents: write
-    # The same github-workflows commit SHA (v6.6.0) is pinned for every job below.
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
+    # The same github-workflows commit SHA (v6.9.0) is pinned for every job below.
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373 # v6.9.0
     with:
       app-id: ${{ vars.RELEASE_APP_ID }}
       release-policy-path: .github/genre-graph-release-policy.json
@@ -24,7 +31,7 @@ jobs:
     needs: tag-graph
     # The tag is empty when this push carries no graph release; skipped dependents are handled below.
     if: needs.tag-graph.outputs.tag != ''
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/publish-python.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/publish-python.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373 # v6.9.0
     with:
       release-tag: ${{ needs.tag-graph.outputs.tag }}
       package-name: the-music-tree-genre-graph
@@ -84,6 +91,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # A recovery dispatch runs on the head of main, not on the released commit.
+          ref: ${{ github.event.inputs.release-commit || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -124,7 +133,7 @@ jobs:
     # contents: write lets release-tag.yml publish the GitHub Release once the dependency is verified.
     permissions:
       contents: write
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373 # v6.9.0
     with:
       app-id: ${{ vars.RELEASE_APP_ID }}
       release-policy-path: .github/release-policy.json
@@ -136,7 +145,7 @@ jobs:
     # success, so a real upstream failure still blocks the release PR reconciliation until rerun.
     needs: [tag-graph, tag-root]
     if: ${{ !cancelled() && needs.tag-graph.result == 'success' && needs.tag-root.result == 'success' }}
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@092fa6c34b270f7170f03bef4993bffbaff01afd # v6.7.2
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373 # v6.9.0
     with:
       app-id: ${{ vars.RELEASE_PR_APP_ID }}
       # Publishes with no human review: the release PR merges once the required checks pass.
