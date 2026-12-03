@@ -12,7 +12,7 @@ consumers are ready.
 `contractVersion` (6; contracts 4 and 5 are rejected with "Invalid graph contract"), `curationExportedOn`, `nodes`, `relations` and `globalRoots`
 are required. An explicitly empty root list is valid; a missing
 configuration fails. Identities are QIDs or persistent `LOCAL:` identities,
-independent of the label and of the display parent. Every node carries a required boolean `isOverview`; a node with `isOverview: false` is a genre, and the overview fields (`overviewType`, `overviewProvenance`, `isUmbrella`) are accepted only when it is `true`.
+independent of the label and of the display parent. Every node carries a required boolean `isOverview`; a node with `isOverview: false` is a genre, and the overview fields (`overviewType`, `overviewProvenance`) are accepted only when it is `true`; `isUmbrella` is required on an overview and optional on a genre (absent means `false`).
 
 | Child → parent relation | Scope | Role |
 | --- | --- | --- |
@@ -118,6 +118,11 @@ A `current` overview is always umbrella. A `historical` overview is umbrella
 exactly when it has an accepted regional child, regardless of its display parent
 and of the number of songs. The type and its provenance are explicit. A supplied
 `isUmbrella` flag that contradicts this is rejected.
+
+A genre may also be umbrella. Its flag is curated, never derived from its children,
+but an umbrella genre must have at least one `classification` child: an umbrella
+genre without one is rejected, so the curated flag must be removed or a child
+restored. `GenreGraph.merged` keeps the target genre's own flag.
 
 Reduction applies only to the `membership` view, never to the lineage.
 `ancestry_subgraph` returns the shared ancestor nodes and the `classification`

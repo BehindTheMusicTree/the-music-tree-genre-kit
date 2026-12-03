@@ -335,6 +335,26 @@ def test_r01_r02_r03_r20_umbrella_uses_all_accepted_children(payload):
     assert GenreGraph(payload).children(ref("ancient-rome"), "membership") == {ref("breton-rock")}
 
 
+def test_curated_umbrella_genre_needs_a_classification_child(payload):
+    node(payload, "reggae")["isUmbrella"] = True
+    node(payload, "dub")["isUmbrella"] = False
+    graph = GenreGraph(payload)
+    assert graph.node(ref("reggae"))["isUmbrella"] is True
+    assert graph.refinement_nodes([ref("reggae")]) == {ref("reggae")}
+    assert graph.refinement_nodes([ref("dub")]) == frozenset()
+    node(payload, "french-dub")["isUmbrella"] = True
+    with pytest.raises(GraphValidationError, match="Umbrella genre without classification child") as caught:
+        GenreGraph(payload)
+    assert "remove it from the umbrella list or give it a child" in str(caught.value)
+    assert caught.value.paths == ((ref("french-dub"),),)
+
+
+def test_umbrella_flag_on_a_genre_must_be_boolean(payload):
+    node(payload, "reggae")["isUmbrella"] = "yes"
+    with pytest.raises(GraphValidationError, match="Invalid graph contract"):
+        GenreGraph(payload)
+
+
 def test_r06_r07_r15_normalize_before_refinement(payload):
     graph = GenreGraph(payload)
     assignments = list(map(ref, ["breton-rock", "brittany", "france", "jamaica"]))
@@ -684,6 +704,22 @@ def test_merged_overview_recomputes_umbrella(payload):
     merged = GenreGraph(payload).merged(ref("brittany"), ref("ancient-rome"), merge_provenance())
     assert merged.node(ref("ancient-rome"))["isUmbrella"] is True
     assert merged.children(ref("ancient-rome"), "membership") == {ref("breton-rock")}
+
+
+def test_merged_keeps_the_target_genre_umbrella_flag(payload):
+    node(payload, "dub")["isUmbrella"] = True
+    merged = GenreGraph(payload).merged(ref("roots"), ref("dub"), merge_provenance())
+    assert merged.node(ref("dub"))["isUmbrella"] is True
+    node(payload, "dub")["isUmbrella"] = False
+    node(payload, "roots")["isUmbrella"] = True
+    merged = GenreGraph(payload).merged(ref("roots"), ref("dub"), merge_provenance())
+    assert merged.node(ref("dub"))["isUmbrella"] is False
+
+
+def test_merged_rejects_an_umbrella_genre_losing_its_last_child(payload):
+    node(payload, "french-reggae")["isUmbrella"] = True
+    with pytest.raises(GraphValidationError, match="Umbrella genre without classification child"):
+        GenreGraph(payload).merged(ref("french-reggae-child"), ref("french-reggae"), merge_provenance())
 
 
 def test_merged_rejects_cycles_kinds_and_unknown_target(payload):
