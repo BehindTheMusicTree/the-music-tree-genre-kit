@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.8.0...graph-v0.9.0) (2026-12-03)
+
+
+### Features
+
+* **genre-graph:** allow curated umbrellas on non-overview genres ([#370](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/370)) ([fa6caee](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/fa6caee753f27c2cc7a3dc00b69a378d5c8b6a81))
+
 ## [0.8.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.7.0...graph-v0.8.0) (2026-12-01)
 
 
