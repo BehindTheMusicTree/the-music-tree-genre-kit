@@ -82,7 +82,7 @@ class GenreGraph:
                 for parent in ancestors:
                     children[parent].add(child)
             self._children[kind] = {node: frozenset(values) for node, values in children.items()}
-        self._validate_overviews()
+        self._validate_umbrellas()
         self._index_restricted()
         self._index_access()
 
@@ -252,12 +252,19 @@ class GenreGraph:
                 if parent not in transmitting:
                     raise GraphValidationError(f"Display parent is not an accepted parent: {node} -> {parent}")
 
-    def _validate_overviews(self) -> None:
+    def _validate_umbrellas(self) -> None:
+        """An overview's flag is derived; a genre's is curated but needs a classification child."""
         for node, data in self._nodes.items():
             if data["isOverview"]:
                 expected = data["overviewType"] == "current" or bool(self.children(node, "membership"))
                 if data["isUmbrella"] != expected:
                     raise GraphValidationError(f"Contradictory isUmbrella on {node}: expected {expected}")
+            elif data.get("isUmbrella", False) and not self.children(node, "classification"):
+                raise GraphValidationError(
+                    f"Umbrella genre without classification child: {node}; "
+                    "remove it from the umbrella list or give it a child",
+                    paths=[(node,)],
+                )
 
     def ancestors(self, node_id: str, relation: str) -> frozenset[str]:
         found: set[str] = set()
@@ -422,9 +429,9 @@ class GenreGraph:
                 else:
                     node["displayParentId"] = target
             if node["id"] == target and node["isOverview"]:
-                node["isUmbrella"] = node["overviewType"] == "current" or any(
-                    r["type"] == "classification" and r["parentId"] == target for r in relations
-                )
+                # Any classification under an overview is a membership edge, as in _validate_umbrellas.
+                has_members = any(r["type"] == "classification" and r["parentId"] == target for r in relations)
+                node["isUmbrella"] = node["overviewType"] == "current" or has_members
             nodes.append(node)
         roots = [root for root in payload["globalRoots"] if root["nodeId"] != source]
         if source in self._roots:
