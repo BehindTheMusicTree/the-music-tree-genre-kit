@@ -15,19 +15,19 @@ validation exceptions. Those live in that package, not here.
 
 ```bash
 uv sync --all-extras          # install
-uv run pytest                 # run tests on SQLite (fixture_app-backed, DJANGO_SETTINGS_MODULE=tests.settings; CI job `Pytest SQLite`)
+uv run pytest                 # run tests on SQLite (fixture_app-backed, DJANGO_SETTINGS_MODULE=tests.settings; CI job `pytest / check`)
 uv run pytest tests/test_criteria_field.py::test_to_internal_value_returns_none_for_blank_when_allowed  # single test
-# full suite on PostgreSQL (needs a disposable DB; CI job `Pytest PostgreSQL (psycopg3|psycopg2)`)
+# full suite on PostgreSQL (needs a disposable DB; CI job `pytest-postgres`)
 POSTGRES_TEST_DATABASE=... POSTGRES_TEST_USER=... POSTGRES_TEST_HOST=... POSTGRES_TEST_PORT=5432 uv run pytest --ds=tests.postgres_settings --no-cov --create-db
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy src
+uv run mypy
 DJANGO_SETTINGS_MODULE=tests.settings PYTHONPATH=. uv run django-admin makemigrations fixture_app the_music_tree_genre_kit --check --dry-run
 ```
 
 The last command must stay clean — this package ships some concrete tables (not only abstract
 bases, e.g. `CriteriaType`, `TrackPlaylistRel`), so it carries its own migrations directory
-alongside the fixture app's. CI (`.github/workflows/validate.yml`) runs these checks as `Lint`, `Fixture makemigrations check`
+alongside the fixture app's. CI (`.github/workflows/ci.yml`) runs these checks as `lint / check`, `migration-check`
 and the test jobs; the test jobs and the shared `coverage` job (merged SQLite and PostgreSQL
 reports, line 85 %, branch 70 %, patch 90 %) are enforced through the `Tests success` gate.
 

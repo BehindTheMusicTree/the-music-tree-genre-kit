@@ -23,6 +23,8 @@ dependencies = [
 dev = [
     "django-stubs==5.2.1",
     "mypy==1.18.2",
+    "packaging",
+    "pre-commit==4.5.1",
     "pytest==8.1.1",
     "pytest-cov==7.0.0",
     "pytest-django==4.8.0",
@@ -43,6 +45,7 @@ extend-exclude = ["**/migrations"]
 "src/**" = ["PLC0415"]
 
 [tool.mypy]
+files = ["src", "packages/genre-graph/src"]
 python_version = "3.14"
 plugins = ["mypy_django_plugin.main"]
 warn_unused_configs = true
@@ -86,7 +89,7 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 pythonpath = ["."]
 DJANGO_SETTINGS_MODULE = "tests.settings"
-addopts = "--cov=src --cov=packages/genre-graph/src --cov-report=term-missing"
+addopts = "--cov --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml"
 
 [tool.coverage.run]
 source = ["src", "packages/genre-graph/src"]

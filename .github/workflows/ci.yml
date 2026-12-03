@@ -1,0 +1,154 @@
+# Managed by Copier: `copier update` bumps the pins and merges upstream changes with local edits.
+# Add repo-specific jobs in this file: `Tests success` only aggregates the jobs listed in its `needs`.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  route:
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/pr-route.yml@00092729e18625c0a305c96ec35d0247fdc78868
+
+  lint:
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/python-check.yml@00092729e18625c0a305c96ec35d0247fdc78868
+    with:
+      target: lint
+      python-version: "3.14"
+      uv-sync-args: "--all-extras"
+
+  pytest:
+    needs: [route]
+    if: needs.route.outputs.applicable == 'true'
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/python-check.yml@00092729e18625c0a305c96ec35d0247fdc78868
+    with:
+      target: test
+      python-version: "3.14"
+      coverage-artifact: coverage-pytest
+      uv-sync-args: "--all-extras"
+
+  graph-range:
+    needs: [route]
+    if: needs.route.outputs.applicable == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5.0.1
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+      - run: uv sync --frozen --all-extras
+      - run: uv run --frozen python scripts/check_graph_range.py
+
+  migration-check:
+    needs: [route]
+    if: needs.route.outputs.applicable == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DJANGO_SETTINGS_MODULE: tests.settings
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v5.0.1
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+      - run: uv sync --frozen --all-extras
+      - run: uv run --frozen django-admin makemigrations fixture_app the_music_tree_genre_kit --check --dry-run
+
+  pytest-postgres:
+    needs: [route]
+    if: needs.route.outputs.applicable == 'true'
+    timeout-minutes: 10
+    name: pytest-postgres (${{ matrix.driver.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        driver:
+          - name: psycopg3
+            dependency: psycopg[binary]
+          - name: psycopg2
+            dependency: psycopg2-binary==2.9.11
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: graph_test
+          POSTGRES_PASSWORD: graph_test
+          POSTGRES_DB: graph_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U graph_test -d graph_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      POSTGRES_TEST_DATABASE: graph_test
+      POSTGRES_TEST_USER: graph_test
+      POSTGRES_TEST_HOST: 127.0.0.1
+      POSTGRES_TEST_PORT: "5432"
+    steps:
+      - uses: actions/checkout@v5.0.1
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+      - run: uv sync --frozen --all-extras
+      # Covers the PostgreSQL-only paths; the coverage job merges this report with the SQLite one.
+      - run: >-
+          uv run --frozen --with '${{ matrix.driver.dependency }}' pytest
+          --ds=tests.postgres_settings --create-db --cov-report=xml:coverage-postgres-${{ matrix.driver.name }}.xml
+          --cov-fail-under=0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-postgres-${{ matrix.driver.name }}
+          path: coverage-postgres-${{ matrix.driver.name }}.xml
+          if-no-files-found: error
+
+  pure-graph:
+    needs: [route]
+    if: needs.route.outputs.applicable == 'true'
+    timeout-minutes: 10
+    name: pure-graph (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v5.0.1
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv build --package the-music-tree-genre-graph --out-dir dist/genre-graph
+      - if: matrix.python == '3.14'
+        run: uv build --package the-music-tree-genre-kit --out-dir dist/kit
+      - run: bash scripts/check-graph-distributions.sh '${{ matrix.python }}'
+
+  coverage:
+    needs: [route, pytest, pytest-postgres]
+    if: needs.route.outputs.applicable == 'true'
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/coverage.yml@00092729e18625c0a305c96ec35d0247fdc78868
+    with:
+      line: 85
+
+  tests-success:
+    name: Tests success
+    if: always()
+    needs: [route, pytest, graph-range, migration-check, pytest-postgres, pure-graph, coverage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -e --arg scope route '.[$scope] as $s | del(.[$scope]) as $rest | $s.result == "success" and ($rest | length) > 0 and (if $s.outputs.applicable == "true" then all($rest[]; .result == "success") elif $s.outputs.applicable == "false" then all($rest[]; .result == "skipped") else false end)' <<<"$NEEDS"
