@@ -219,6 +219,32 @@ def effective_attributions(*, key: str) -> QuerySet:
     return GenreGraphAttribution.objects.filter(dataset_id=key, node__is_active=True)
 
 
+def selected_attributions(
+    *,
+    node: GenreGraphNode,
+    scope: GraphScope | str = GraphScope.EXTENDED,
+    include_descendants: bool = True,
+) -> QuerySet:
+    """Attributions behind ``select_tracks``: those of ``node`` or, by default, its descendants.
+
+    Issues no query until evaluated. Empty for an inactive node and for the expressions
+    scope without descendants. Callers filter tracks on ``values("track_id")``.
+    """
+    try:
+        scope = GraphScope(scope)
+    except ValueError:
+        raise GraphValidationError(f"Invalid selection scope {scope} for {node.identity}") from None
+    attributions = effective_attributions(key=node.dataset_id)
+    if not node.is_active or (scope == GraphScope.EXPRESSIONS and not include_descendants):
+        return attributions.none()
+    if include_descendants:
+        descendants = GenreGraphAccess.objects.filter(
+            dataset_id=node.dataset_id, ancestor_id=node.pk, scope=scope
+        ).values("descendant_id")
+        return attributions.filter(node_id__in=descendants)
+    return attributions.filter(node_id=node.pk)
+
+
 def select_tracks(
     tracks: QuerySet,
     *,
@@ -231,22 +257,9 @@ def select_tracks(
     Issues no query until evaluated. The node must be read in the same snapshot that
     evaluates the result (see ``graph_read_snapshot``); an inactive node selects nothing.
     """
-    try:
-        scope = GraphScope(scope)
-    except ValueError:
-        raise GraphValidationError(f"Invalid selection scope {scope} for {node.identity}") from None
-    if not node.is_active:
+    attributions = selected_attributions(node=node, scope=scope, include_descendants=include_descendants)
+    if not node.is_active or (GraphScope(scope) == GraphScope.EXPRESSIONS and not include_descendants):
         return tracks.none()
-    attributions = effective_attributions(key=node.dataset_id)
-    if scope == GraphScope.EXPRESSIONS and not include_descendants:
-        return tracks.none()
-    if include_descendants:
-        descendants = GenreGraphAccess.objects.filter(
-            dataset_id=node.dataset_id, ancestor_id=node.pk, scope=scope
-        ).values("descendant_id")
-        attributions = attributions.filter(node_id__in=descendants)
-    else:
-        attributions = attributions.filter(node_id=node.pk)
     return tracks.filter(pk__in=attributions.values("track_id"))
 
 
