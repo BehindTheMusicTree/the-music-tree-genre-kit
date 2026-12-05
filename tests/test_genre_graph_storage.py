@@ -38,6 +38,7 @@ from the_music_tree_genre_kit.genre_graph.storage import (
     restore_graph,
     restore_track_attributions,
     select_tracks,
+    selected_attributions,
     tracks_needing_refinement,
 )
 from the_music_tree_genre_kit.track.Track import Track
@@ -1452,3 +1453,26 @@ def test_affected_select_keeps_exists_out_of_per_row_subplans(dataset):
         plan = json.loads(plan) if isinstance(plan, str) else plan
     # A hashed SubPlan is built once; any other SubPlan is re-evaluated for each row.
     assert not [node for node in subplans(plan[0]["Plan"]) if not node["Subplan Name"].startswith("hashed")]
+
+
+def test_selected_attributions_match_select_tracks(dataset):
+    (song,) = tracks("Dub")
+    assign(dataset, song, "dub")
+    node = node_of(dataset.key, "world")
+    for scope in GraphScope:
+        attributions = selected_attributions(node=node, scope=scope)
+        expected = set(select_tracks(Track.objects.all(), node=node, scope=scope).values_list("pk", flat=True))
+        assert set(attributions.values_list("track_id", flat=True)) == expected
+    own = selected_attributions(node=node_of(dataset.key, "dub"), include_descendants=False)
+    assert list(own.values_list("track_id", flat=True)) == [song.pk]
+
+
+def test_selected_attributions_empty_for_inactive_node_and_bare_expressions(dataset):
+    (song,) = tracks("Dub")
+    assign(dataset, song, "dub")
+    node = node_of(dataset.key, "dub")
+    assert not selected_attributions(node=node, scope=GraphScope.EXPRESSIONS, include_descendants=False).exists()
+    node.is_active = False
+    assert not selected_attributions(node=node).exists()
+    with pytest.raises(GraphValidationError, match="Invalid selection scope"):
+        selected_attributions(node=node, scope="bogus")
