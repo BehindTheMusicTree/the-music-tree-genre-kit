@@ -9,6 +9,13 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.76.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.75.0...v0.76.0) (2026-12-05)
+
+
+### Features
+
+* **genre-graph:** expose the selected attributions query ([#375](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/375)) ([ffbfd49](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/ffbfd491f17af995c5cdf1888fb3f9685fabd182))
+
 ## [0.75.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.74.3...v0.75.0) (2026-12-03)
 
 
