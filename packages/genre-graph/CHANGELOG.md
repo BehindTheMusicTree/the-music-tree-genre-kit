@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.10.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.9.0...graph-v0.10.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **genre-graph:** contract 7, succession relation between overviews ([#378](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/378))
+
+### Features
+
+* **genre-graph:** contract 7, succession relation between overviews ([#378](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/378)) ([e18b40d](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/e18b40d81d53ca3efd5192589b76fd12ed41fe72))
+
 ## [0.9.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.8.0...graph-v0.9.0) (2026-12-03)
 
 

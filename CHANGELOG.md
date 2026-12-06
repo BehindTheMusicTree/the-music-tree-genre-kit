@@ -9,6 +9,17 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.77.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.76.0...v0.77.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **genre-graph:** contract 7, succession relation between overviews ([#378](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/378))
+
+### Features
+
+* **genre-graph:** contract 7, succession relation between overviews ([#378](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/378)) ([e18b40d](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/e18b40d81d53ca3efd5192589b76fd12ed41fe72))
+
 ## [0.76.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.75.0...v0.76.0) (2026-12-05)
 
 
