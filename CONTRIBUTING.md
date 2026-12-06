@@ -41,7 +41,7 @@ cd the-music-tree-genre-kit
 uv sync --all-extras
 ```
 
-This is an installable Python package (shared genre/tag/criteria/tree Django abstractions) consumed by `hear-the-music-tree-api` and `grow-the-music-tree-api` — not a deployable service, so there's no server to run locally. It depends on `the-music-tree-api-kit` for generic infra. New abstractions are exercised against `tests/fixture_app/`, a minimal in-repo Django app backed by SQLite.
+This is an installable Python package (shared genre/tag/criteria/tree Django abstractions) consumed by `hear-the-music-tree-api` and `grow-the-music-tree-api` — not a deployable service, so there's no server to run locally. It depends on `the-music-tree-api-kit` for generic infra. New abstractions are exercised against `tests/fixture_app/`, a minimal in-repo Django app backed by PostgreSQL.
 
 ### 2. Branching
 
@@ -57,17 +57,21 @@ There is no automated branch-name enforcement — these prefixes are a conventio
 
 ### 3. Testing
 
+Start a disposable PostgreSQL 16 instance and use a role that can create a test database.
+Django creates and drops a `test_` database for the suite; do not point these settings at a production instance.
+
 ```bash
-uv run pytest
+export POSTGRES_TEST_DATABASE=... POSTGRES_TEST_USER=... POSTGRES_TEST_HOST=... POSTGRES_TEST_PORT=5432
+uv run --with 'psycopg[binary]' pytest --create-db
 ```
 
-Also run before opening a PR — these are the same checks CI runs (`.github/workflows/ci.yml`, jobs `lint / check`, `migration-check`, and the test jobs behind the `Tests success` gate, which also enforces the shared `coverage` job):
+CI runs the suite with psycopg3 and psycopg2. Also run these checks before opening a PR:
 
 ```bash
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src packages/genre-graph/src
-uv run django-admin makemigrations fixture_app the_music_tree_genre_kit --check --dry-run
+DJANGO_SETTINGS_MODULE=tests.settings PYTHONPATH=. uv run --with 'psycopg[binary]' django-admin makemigrations fixture_app the_music_tree_genre_kit --check --dry-run
 ```
 
 The last command covers both the fixture app's migrations and this package's own concrete models (e.g. `CriteriaType`) — unlike `the-music-tree-api-kit`, this package ships some concrete tables, not only abstract bases, so it carries its own migrations directory.
@@ -94,7 +98,7 @@ Use imperative mood, keep the summary under ~70 characters, include issue IDs wh
 
 Before opening a PR:
 
-- ✅ `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src packages/genre-graph/src`, and `uv run pytest` all pass
+- ✅ `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src packages/genre-graph/src`, and the PostgreSQL tests above pass
 - ✅ New abstractions have corresponding coverage in `tests/fixture_app/`
 - ✅ The PR title is a valid Conventional Commit (it drives the release notes; do not edit `CHANGELOG.md` by hand)
 - ✅ `README.md` updated if the package's scope or usage changed

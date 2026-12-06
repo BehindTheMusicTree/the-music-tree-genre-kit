@@ -34,28 +34,16 @@ def archive_population(cursor, *, dataset, affected, fresh=False):
             GenreGraphAttributionRevision,
         )
     )
-    if connection.vendor == "postgresql":
-        evidence_json = "jsonb_build_object('decisionId', e.decision_id, 'source', e.source, 'rationale', e.rationale)"
-        evidence_set = "jsonb_agg(evidence ORDER BY decision_id)"
-        assignment_set = "jsonb_object_agg(identity, evidence)"
-        empty = "'{}'::jsonb"
-        timestamp = "CURRENT_TIMESTAMP"
-    else:
-        evidence_json = "json_object('decisionId', e.decision_id, 'source', e.source, 'rationale', e.rationale)"
-        evidence_set = "json_group_array(json(evidence))"
-        assignment_set = "json_group_object(identity, json(evidence))"
-        empty = "'{}'"
-        # Doubled: the statement takes parameters, so `%` is a placeholder marker.
-        timestamp = "strftime('%%Y-%%m-%%d %%H:%%M:%%f', 'now')"
+    evidence_json = "jsonb_build_object('decisionId', e.decision_id, 'source', e.source, 'rationale', e.rationale)"
     archived = "" if fresh else f" AND NOT EXISTS (SELECT 1 FROM {history} h WHERE h.revision = s.revision)"
     # The inner grouping captures complete assignments, including unaffected destinations.
     cursor.execute(
         f"""INSERT INTO {history} (revision, dataset_id, track_id, graph_revision, attributions, created_at)
-        SELECT s.revision, s.dataset_id, s.track_id, %s, COALESCE(population.attributions, {empty}), {timestamp}
+        SELECT s.revision, s.dataset_id, s.track_id, %s, COALESCE(population.attributions, '{{}}'::jsonb), CURRENT_TIMESTAMP
         FROM {state} s JOIN {affected} changed ON changed.track_id = s.track_id
         LEFT JOIN (
-            SELECT track_id, {assignment_set} AS attributions FROM (
-                SELECT track_id, identity, {evidence_set} AS evidence FROM (
+            SELECT track_id, jsonb_object_agg(identity, evidence) AS attributions FROM (
+                SELECT track_id, identity, jsonb_agg(evidence ORDER BY decision_id) AS evidence FROM (
                     SELECT a.track_id, n.identity, e.decision_id, {evidence_json} AS evidence
                     FROM {attribution} a JOIN {node} n ON n.id = a.node_id
                     JOIN {affected} changed ON changed.track_id = a.track_id
@@ -81,9 +69,6 @@ BYPASS_SETTING = "the_music_tree_genre_kit.staged_publication"
 @contextmanager
 def _staged_publication_bypass(cursor):
     """Let the row-level guards of migration 0025 stand down; the set-wise checks of this module replace them."""
-    if connection.vendor != "postgresql":
-        yield
-        return
     cursor.execute("SELECT set_config(%s, 'on', true)", [BYPASS_SETTING])
     try:
         yield
@@ -160,7 +145,6 @@ def publish_staged_attributions(*, dataset, population, assignments, chunk_size=
     def step(name):
         return on_step(name) if on_step else nullcontext()
 
-    postgresql = connection.vendor == "postgresql"
     quote = connection.ops.quote_name
     population, desired = quote(population), quote(assignments)
     attribution, link, evidence, node, state, track, dataset_table = (
@@ -177,7 +161,6 @@ def publish_staged_attributions(*, dataset, population, assignments, chunk_size=
     )
     suffix = uuid4().hex
     affected = quote(f"graph_assignment_changes_{suffix}")
-    token = "gen_random_uuid()" if postgresql else "lower(hex(randomblob(16)))"
     with connection.cursor() as cursor:
         cursor.execute(
             f"""SELECT EXISTS (
@@ -219,12 +202,11 @@ def publish_staged_attributions(*, dataset, population, assignments, chunk_size=
             cursor.execute(f"SELECT EXISTS (SELECT 1 FROM {affected} WHERE had_state)")
             any_state = cursor.fetchone()[0]
         with step("lock"):
-            if postgresql:
-                cursor.execute(f"SELECT 1 FROM {dataset_table} WHERE key = %s FOR UPDATE", [dataset.pk])
-                cursor.execute(
-                    f"DO $$ BEGIN PERFORM t.uuid FROM {track} t JOIN {affected} a ON a.track_id = t.uuid "
-                    f"ORDER BY t.uuid FOR UPDATE OF t; END $$"
-                )
+            cursor.execute(f"SELECT 1 FROM {dataset_table} WHERE key = %s FOR UPDATE", [dataset.pk])
+            cursor.execute(
+                f"DO $$ BEGIN PERFORM t.uuid FROM {track} t JOIN {affected} a ON a.track_id = t.uuid "
+                f"ORDER BY t.uuid FOR UPDATE OF t; END $$"
+            )
             cursor.execute(
                 f"SELECT EXISTS (SELECT 1 FROM {affected} a JOIN {track} t ON t.uuid = a.track_id "
                 f"WHERE t.user_id IS NOT NULL)"
@@ -236,29 +218,25 @@ def publish_staged_attributions(*, dataset, population, assignments, chunk_size=
             archive_population(cursor, dataset=dataset, affected=affected)
         size = chunk_size or max(total, 1)
         chunks = [(low, low + size - 1) for low in range(1, total + 1, size)]
-        restore_immediate = []
-        if postgresql:
-            tables = [
-                model._meta.db_table
-                for model in (
-                    GenreGraphAttribution,
-                    GenreGraphAttributionEvidence,
-                    GenreGraphAssignmentState,
-                    GenreGraphEvidence,
-                    GenreGraphNode,
-                    GenreGraphAttributionRevision,
-                )
-            ]
-            cursor.execute(
-                "SELECT DISTINCT conname FROM pg_constraint WHERE condeferrable AND NOT condeferred "
-                "AND conrelid::regclass::text = ANY(%s)",
-                [[quote(table) if quote(table) != table else table for table in tables]],
+        tables = [
+            model._meta.db_table
+            for model in (
+                GenreGraphAttribution,
+                GenreGraphAttributionEvidence,
+                GenreGraphAssignmentState,
+                GenreGraphEvidence,
+                GenreGraphNode,
+                GenreGraphAttributionRevision,
             )
-            restore_immediate = sorted(row[0] for row in cursor.fetchall())
+        ]
+        cursor.execute(
+            "SELECT DISTINCT conname FROM pg_constraint WHERE condeferrable AND NOT condeferred "
+            "AND conrelid::regclass::text = ANY(%s)",
+            [[quote(table) if quote(table) != table else table for table in tables]],
+        )
+        restore_immediate = sorted(row[0] for row in cursor.fetchall())
 
         def check_constraints():
-            if not postgresql:
-                return
             cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             # Overrides any mode the caller set; the constraints are re-checked at commit anyway.
             cursor.execute("SET CONSTRAINTS ALL DEFERRED")
@@ -280,63 +258,41 @@ def publish_staged_attributions(*, dataset, population, assignments, chunk_size=
                         )
                         cursor.execute(f"DELETE FROM {link} WHERE attribution_id IN ({selected})", bounds)
                         cursor.execute(f"DELETE FROM {attribution} WHERE id IN ({selected})", bounds)
-                    if postgresql:
-                        # Ids drawn up front let the links be written without reading the new attributions back.
-                        cursor.execute(
-                            f"""CREATE TEMPORARY TABLE {planned} AS
-                            SELECT nextval(pg_get_serial_sequence(%s, 'id')) AS id, track_id, node_id FROM (
-                                SELECT DISTINCT d.track_id, d.node_id FROM {desired} d JOIN {affected} p
-                                ON p.track_id = d.track_id WHERE p.n BETWEEN %s AND %s
-                            ) chunk""",
-                            [attribution, low, high],
-                        )
-                        cursor.execute(f"ANALYZE {planned}")
-                        cursor.execute(
-                            f"INSERT INTO {attribution} (id, track_id, node_id, dataset_id) "
-                            f"SELECT id, track_id, node_id, %s FROM {planned}",
-                            [dataset.pk],
-                        )
-                        cursor.execute(
-                            f"""INSERT INTO {link} (attribution_id, evidence_id)
-                            SELECT DISTINCT a.id, d.evidence_id FROM {desired} d
-                            JOIN {planned} a ON a.track_id = d.track_id AND a.node_id = d.node_id"""
-                        )
-                        cursor.execute(f"DROP TABLE {planned}")
-                    else:
-                        cursor.execute(
-                            f"""INSERT INTO {attribution} (track_id, node_id, dataset_id)
-                            SELECT DISTINCT d.track_id, d.node_id, %s FROM {desired} d JOIN {affected} p
-                            ON p.track_id = d.track_id WHERE p.n BETWEEN %s AND %s""",
-                            bounds,
-                        )
-                        cursor.execute(
-                            f"""INSERT INTO {link} (attribution_id, evidence_id)
-                            SELECT DISTINCT a.id, d.evidence_id FROM {desired} d JOIN {affected} p
-                            ON p.track_id = d.track_id
-                            JOIN {attribution} a ON a.track_id = d.track_id AND a.node_id = d.node_id
-                            WHERE a.dataset_id = %s AND p.n BETWEEN %s AND %s""",
-                            bounds,
-                        )
+                    # Ids drawn up front let the links be written without reading the new attributions back.
+                    cursor.execute(
+                        f"""CREATE TEMPORARY TABLE {planned} AS
+                        SELECT nextval(pg_get_serial_sequence(%s, 'id')) AS id, track_id, node_id FROM (
+                            SELECT DISTINCT d.track_id, d.node_id FROM {desired} d JOIN {affected} p
+                            ON p.track_id = d.track_id WHERE p.n BETWEEN %s AND %s
+                        ) chunk""",
+                        [attribution, low, high],
+                    )
+                    cursor.execute(f"ANALYZE {planned}")
+                    cursor.execute(
+                        f"INSERT INTO {attribution} (id, track_id, node_id, dataset_id) "
+                        f"SELECT id, track_id, node_id, %s FROM {planned}",
+                        [dataset.pk],
+                    )
+                    cursor.execute(
+                        f"""INSERT INTO {link} (attribution_id, evidence_id)
+                        SELECT DISTINCT a.id, d.evidence_id FROM {desired} d
+                        JOIN {planned} a ON a.track_id = d.track_id AND a.node_id = d.node_id"""
+                    )
+                    cursor.execute(f"DROP TABLE {planned}")
                     check_constraints()
             with step("state"):
                 for low, high in chunks:
                     if any_state:
                         cursor.execute(
-                            f"UPDATE {state} SET revision = {token} WHERE dataset_id = %s AND track_id IN "
+                            f"UPDATE {state} SET revision = gen_random_uuid() WHERE dataset_id = %s AND track_id IN "
                             f"(SELECT track_id FROM {affected} WHERE had_state AND n BETWEEN %s AND %s)",
                             [dataset.pk, low, high],
                         )
                     # New tracks receive their final token directly: nothing was archived for them before.
-                    # SQLite has no bypass: its CAS triggers already minted a state for them during the write.
-                    upsert = (
-                        ""
-                        if postgresql
-                        else " ON CONFLICT (dataset_id, track_id) DO UPDATE SET revision = excluded.revision"
-                    )
                     cursor.execute(
                         f"""INSERT INTO {state} (dataset_id, track_id, revision)
-                        SELECT %s, p.track_id, {token} FROM {affected} p
-                        WHERE NOT p.had_state AND p.has_desired AND p.n BETWEEN %s AND %s{upsert}""",
+                        SELECT %s, p.track_id, gen_random_uuid() FROM {affected} p
+                        WHERE NOT p.had_state AND p.has_desired AND p.n BETWEEN %s AND %s""",
                         [dataset.pk, low, high],
                     )
                     check_constraints()
@@ -345,7 +301,9 @@ def publish_staged_attributions(*, dataset, population, assignments, chunk_size=
                     cursor.execute(f"ANALYZE {quote(model._meta.db_table)}")
         if total:
             # The row-level CAS triggers bumped this token; the bypass skips them, so bump it once here.
-            cursor.execute(f"UPDATE {dataset_table} SET membership_revision = {token} WHERE key = %s", [dataset.pk])
+            cursor.execute(
+                f"UPDATE {dataset_table} SET membership_revision = gen_random_uuid() WHERE key = %s", [dataset.pk]
+            )
         with step("archive_after"):
             # Every state of `affected` holds a token minted above, so none is archived yet.
             archive_population(cursor, dataset=dataset, affected=affected, fresh=True)

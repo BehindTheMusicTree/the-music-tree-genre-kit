@@ -75,7 +75,7 @@ disable_error_code = [
 ]
 
 [tool.django-stubs]
-django_settings_module = "tests.settings"
+django_settings_module = "tests.fixture_settings"
 
 [[tool.mypy.overrides]]
 module = "the_music_tree_genre_kit.migrations.*"

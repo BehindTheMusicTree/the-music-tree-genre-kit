@@ -37,15 +37,14 @@ def load_stored_graph(payload: dict, *, key: str) -> GenreGraph:
 
 
 def require_graph_write_context():
-    if connection.vendor not in {"postgresql", "sqlite"}:
-        raise GraphValidationError("Reference graphs require PostgreSQL or SQLite")
+    if connection.vendor != "postgresql":
+        raise GraphValidationError("Reference graphs require PostgreSQL")
     if getattr(connection, "graph_snapshot_depth", 0):
         raise GraphValidationError("Cannot write inside a graph read snapshot")
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SHOW transaction_isolation")
-            if cursor.fetchone()[0] != "read committed":
-                raise GraphValidationError("Graph writes require READ COMMITTED isolation")
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW transaction_isolation")
+        if cursor.fetchone()[0] != "read committed":
+            raise GraphValidationError("Graph writes require READ COMMITTED isolation")
 
 
 @transaction.atomic
@@ -162,17 +161,16 @@ def merge_graph_nodes(
 def graph_read_snapshot():
     """Materialize response data inside one outermost read-only snapshot."""
     nested = getattr(connection, "graph_snapshot_depth", 0)
-    if connection.vendor not in {"postgresql", "sqlite"}:
-        raise GraphValidationError("Reference graphs require PostgreSQL or SQLite")
-    if connection.vendor == "postgresql" and connection.in_atomic_block and not nested:
+    if connection.vendor != "postgresql":
+        raise GraphValidationError("Reference graphs require PostgreSQL")
+    if connection.in_atomic_block and not nested:
         raise GraphValidationError("Graph reads require an outermost REPEATABLE READ snapshot")
     if nested:
         yield
         return
     with transaction.atomic():
-        if connection.vendor == "postgresql":
-            with connection.cursor() as cursor:
-                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         connection.graph_snapshot_depth = nested + 1
         try:
             yield

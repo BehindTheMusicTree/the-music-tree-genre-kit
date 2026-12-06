@@ -47,18 +47,13 @@ def remap_retirements(*, dataset, decisions, nodes, previous_revision):
         cursor.execute(
             f"CREATE TEMPORARY TABLE {affected} AS SELECT DISTINCT a.track_id FROM {attribution} a JOIN {mapping} m ON m.node_id = a.node_id"
         )
-        cursor.execute(
-            f"CREATE UNIQUE INDEX ON {affected} (track_id)"
-            if connection.vendor == "postgresql"
-            else f"CREATE UNIQUE INDEX {quote('graph_retired_index_' + uuid4().hex)} ON {affected} (track_id)"
-        )
+        cursor.execute(f"CREATE UNIQUE INDEX ON {affected} (track_id)")
         cursor.execute(f"ANALYZE {mapping}")
         cursor.execute(f"ANALYZE {affected}")
-        if connection.vendor == "postgresql":
-            # PERFORM discards rows in the backend instead of returning a catalogue to Python.
-            cursor.execute(
-                f"DO $$ BEGIN PERFORM t.uuid FROM {track} t JOIN {affected} c ON c.track_id = t.uuid ORDER BY t.uuid FOR UPDATE OF t; END $$"
-            )
+        # PERFORM discards rows in the backend instead of returning a catalogue to Python.
+        cursor.execute(
+            f"DO $$ BEGIN PERFORM t.uuid FROM {track} t JOIN {affected} c ON c.track_id = t.uuid ORDER BY t.uuid FOR UPDATE OF t; END $$"
+        )
         published_revision = dataset.revision
         dataset.revision = previous_revision
         try:

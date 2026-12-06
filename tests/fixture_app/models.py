@@ -42,11 +42,6 @@ class Criteria(AbstractCriteria):
             models.CheckConstraint(
                 condition=~models.Q(**{f"{CriteriaFields.NAME_INTERNAL}": ""}), name="non_empty_name"
             ),
-            # ponytail: nulls_distinct=False (would make ownerless/reference rows collide by
-            # name too) is dropped here -- SQLite has no `supports_nulls_distinct_unique_constraints`
-            # so Django silently skips creating the index at all, and this fixture's `user` is
-            # non-nullable anyway. A Postgres-backed consumer with a nullable `user` should add
-            # nulls_distinct=False on its own concrete constraint.
             models.UniqueConstraint(Lower(CriteriaFields.NAME_INTERNAL), "user", name="unique_name_per_user"),
         ]
 

@@ -152,16 +152,13 @@ class AbstractCriteria(PrivateUniqueResource):
         try:
             super().save(*args, **kwargs)
         except IntegrityError as e:
-            error_message = str(e)
-            if constraint_violated(model=type(self), error_message=error_message, constraint_name="non_empty_name"):
+            if constraint_violated(e, "non_empty_name"):
                 raise AppValidationException(
                     field_name=Fields.NAME_PUBLIC,
                     message=_("Name cannot be empty"),
                     field_validation_error_code=FieldValidationErrorCode.NAME_EMPTY,
                 )
-            if constraint_violated(
-                model=type(self), error_message=error_message, constraint_name="unique_name_per_user"
-            ):
+            if constraint_violated(e, "unique_name_per_user"):
                 raise AppValidationException(
                     field_name=Fields.NAME_PUBLIC,
                     message=_(f'The name "{self.name}" is already used'),
