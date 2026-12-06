@@ -1476,3 +1476,33 @@ def test_selected_attributions_empty_for_inactive_node_and_bare_expressions(data
     assert not selected_attributions(node=node).exists()
     with pytest.raises(GraphValidationError, match="Invalid selection scope"):
         selected_attributions(node=node, scope="bogus")
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="Plan shape is checked on PostgreSQL only")
+@pytest.mark.django_db(transaction=True)
+def test_selected_attributions_read_an_index_only_scan(dataset):
+    """Cold, each attribution heap page is a random read: a mid-size genre took 17 s on staging."""
+
+    def plan_nodes(node):
+        yield node
+        for child in node.get("Plans", []):
+            yield from plan_nodes(child)
+
+    (song,) = tracks("Dub")
+    assign(dataset, song, "dub")
+    node = node_of(dataset.key, "world")
+    table = GenreGraphAttribution._meta.db_table
+    query, params = selected_attributions(node=node).values("track_id").query.sql_with_params()
+    with connection.cursor() as cursor:
+        # Autocommit: VACUUM sets the visibility map an index-only scan relies on.
+        cursor.execute(f"VACUUM (ANALYZE) {connection.ops.quote_name(table)}")
+    with transaction.atomic(), connection.cursor() as cursor:
+        # A handful of rows is where a sequential or bitmap scan legitimately wins.
+        cursor.execute("SET LOCAL enable_seqscan = off")
+        cursor.execute("SET LOCAL enable_bitmapscan = off")
+        cursor.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {query}", params)
+        plan = cursor.fetchone()[0]
+        plan = json.loads(plan) if isinstance(plan, str) else plan
+    scans = [n for n in plan_nodes(plan[0]["Plan"]) if n.get("Relation Name") == table]
+    assert scans, plan
+    assert all(n["Node Type"] == "Index Only Scan" and n["Heap Fetches"] == 0 for n in scans), plan
