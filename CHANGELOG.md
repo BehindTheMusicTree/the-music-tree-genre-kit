@@ -9,6 +9,13 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.77.1](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.77.0...v0.77.1) (2026-12-06)
+
+
+### Performance Improvements
+
+* **graph:** cover attribution lookups by node with an index-only scan ([#380](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/380)) ([946340f](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/946340fa6286cf1313fbdc006d4df378d4ad4da7))
+
 ## [0.77.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.76.0...v0.77.0) (2026-12-06)
 
 
