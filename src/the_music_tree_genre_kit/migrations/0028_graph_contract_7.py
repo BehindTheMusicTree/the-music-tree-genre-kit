@@ -3,6 +3,9 @@
 Gold stored each succession as a ``classification`` carrying the ``gold:lineage-succession`` decision. Datasets and
 revisions are converted in place so stored graphs stay loadable and restorable. The migration is self-contained: it
 does not import the graph package, whose contract keeps moving.
+
+Reversing is exact only for graphs converted forward from contract 6: a succession created natively in contract 7
+becomes a classification, which contract 6 may reject (a genre broader than its parent).
 """
 
 from django.db import migrations
