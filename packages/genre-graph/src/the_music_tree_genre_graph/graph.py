@@ -26,8 +26,16 @@ def load_genre_graph_schema() -> dict:
     return json.loads(resource.read_text(encoding="utf-8"))
 
 
-RELATION_TYPES = ("classification", "derivation", "influence")
-QUERY_RELATIONS = ("classification", "lineage", "membership", "derivation", "influence", "restricted")
+RELATION_TYPES = ("classification", "derivation", "influence", "succession")
+QUERY_RELATIONS = (
+    "classification",
+    "lineage",
+    "membership",
+    "derivation",
+    "influence",
+    "succession",
+    "restricted",
+)
 SELECTION_SCOPES = ("restricted", "extended", "expressions")
 
 
@@ -41,6 +49,9 @@ class GenreGraph:
     global and must descend from a listed global root. An overview is always regional and is its own region. A lineage edge is computed as restricted
     (the child stays inside the parent's region) or an expression (the child leaves it, or a
     regional genre sits under a global one). ``derivation`` and ``influence`` are descriptive only.
+
+    ``succession`` (predecessor overview to successor overview) is not containment: boundary and umbrella checks
+    ignore it, while access, selection and region reduction climb it like a membership.
     """
 
     def __init__(self, payload: dict[str, Any]):
@@ -61,6 +72,7 @@ class GenreGraph:
         self._index_relations()
         self.classification_order = topological_order(self._relations["lineage"], "classification")
         self.regional_order = topological_order(self._relations["membership"], "regional membership")
+        self._index_overview_ancestors()
         derivation = self._relations["derivation"]
         influence = self._relations["influence"]
         topological_order(derivation, "derivation")
@@ -118,6 +130,10 @@ class GenreGraph:
                         f"Invalid classification scope: an overview cannot be classified under a non-overview genre: "
                         f"{child} -> {parent}"
                     )
+            elif kind == "succession":
+                if child == parent or not (child_ov and parent_ov):
+                    raise GraphValidationError(f"Invalid {kind} scope: {child} -> {parent}")
+                views = ()
             elif child != parent and not child_ov and not parent_ov:
                 views = ()
             else:
@@ -126,6 +142,11 @@ class GenreGraph:
                 raise GraphValidationError(f"Duplicate {kind} relation: {child} -> {parent}")
             for view in (kind, *views):
                 self._relations[view][child].add(parent)
+        for child, parents in self._relations["succession"].items():
+            for parent in sorted(parents & self._relations["classification"][child]):
+                raise GraphValidationError(
+                    f"Succession duplicates a classification: {child} -> {parent}", paths=[(child, parent)]
+                )
 
     def _is_overview(self, node_id: str) -> bool:
         return self._nodes[node_id]["isOverview"]
@@ -171,6 +192,20 @@ class GenreGraph:
             found[node] = frozenset(above)
         self._regional_ancestors = found
 
+    def _index_overview_ancestors(self) -> None:
+        """Overviews above each overview by membership or succession, which must stay acyclic together."""
+        membership, succession = self._relations["membership"], self._relations["succession"]
+        parents = {node: membership[node] | succession[node] for node in self._nodes}
+        order = topological_order(parents, "regional ancestry")
+        found: dict[str, frozenset[str]] = {}
+        for node in order:
+            above: set[str] = set()
+            for parent in parents[node]:
+                above.add(parent)
+                above.update(found[parent])
+            found[node] = frozenset(above)
+        self._overview_ancestors = found
+
     def _inside(self, region: str, other: str) -> bool:
         """``region`` is ``other`` or lies below it by regional membership."""
         return region == other or other in self._regional_ancestors[region]
@@ -179,7 +214,7 @@ class GenreGraph:
         return frozenset(
             region
             for region in regions
-            if not any(other != region and region in self._regional_ancestors[other] for other in regions)
+            if not any(other != region and region in self._overview_ancestors[other] for other in regions)
         )
 
     def _index_roots(self) -> None:
@@ -248,7 +283,7 @@ class GenreGraph:
     def _validate_display_parents(self) -> None:
         for node, data in self._nodes.items():
             if parent := data.get("displayParentId"):
-                transmitting = self._relations["classification"][node]
+                transmitting = self._relations["classification"][node] | self._relations["succession"][node]
                 if parent not in transmitting:
                     raise GraphValidationError(f"Display parent is not an accepted parent: {node} -> {parent}")
 
@@ -288,7 +323,10 @@ class GenreGraph:
 
     def _index_restricted(self) -> None:
         """Population and regions only climb membership and restricted lineage edges."""
-        restricted = {node: set(parents) for node, parents in self._relations["membership"].items()}
+        restricted = {
+            node: set(parents) | self._relations["succession"][node]
+            for node, parents in self._relations["membership"].items()
+        }
         for (child, parent), kind in self._edge_kind.items():
             if kind == "restricted":
                 restricted[child].add(parent)
@@ -320,9 +358,9 @@ class GenreGraph:
             if not self._is_overview(node):
                 for region in self._regions[node]:
                     found.add(region)
-                    found.update(self._regional_ancestors[region])
+                    found.update(self._overview_ancestors[region])
             else:
-                found.update(self._regional_ancestors[node])
+                found.update(self._overview_ancestors[node])
             access[node] = frozenset(found)
         self._access_ancestors = access
         descendants: dict[str, set[str]] = {node: set() for node in self._nodes}
@@ -374,12 +412,19 @@ class GenreGraph:
         )
 
     def reduced_regional_relations(self) -> frozenset[tuple[str, str]]:
-        """Return the unique DAG reduction using only accepted membership."""
+        """Return the unique DAG reduction of accepted membership.
+
+        A genre's membership is redundant through the membership or succession of another of its overviews; an
+        overview's only through membership, since dropping it would remove a containment.
+        """
         result = set()
         for child, parents in self._relations["membership"].items():
             redundant = set()
             for parent in parents:
-                redundant.update(self.ancestors(parent, "membership"))
+                if self._is_overview(child):
+                    redundant.update(self.ancestors(parent, "membership"))
+                else:
+                    redundant.update(self._overview_ancestors[parent])
             result.update((child, parent) for parent in parents - redundant)
         return frozenset(result)
 
@@ -416,6 +461,11 @@ class GenreGraph:
                     continue
                 seen.add(key(relation))
             relations.append(relation)
+        # A pair that is both a classification and a succession keeps the classification.
+        classified = {(r["childId"], r["parentId"]) for r in relations if r["type"] == "classification"}
+        relations = [
+            r for r in relations if r["type"] != "succession" or (r["childId"], r["parentId"]) not in classified
+        ]
         source_display = self._nodes[source].get("displayParentId")
         nodes = []
         for node in payload["nodes"]:
@@ -453,7 +503,7 @@ class GenreGraph:
             "relations": [
                 deepcopy(edge)
                 for edge in self._payload["relations"]
-                if edge["type"] == "classification"
+                if edge["type"] in ("classification", "succession")
                 and edge["childId"] in reachable
                 and edge["parentId"] in self._relations["restricted"][edge["childId"]]
             ],

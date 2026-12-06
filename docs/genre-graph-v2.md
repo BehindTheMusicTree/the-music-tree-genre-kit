@@ -9,7 +9,7 @@ consumers are ready.
 
 ## Identities and relations
 
-`contractVersion` (6; contracts 4 and 5 are rejected with "Invalid graph contract"), `curationExportedOn`, `nodes`, `relations` and `globalRoots`
+`contractVersion` (7; contracts 4 to 6 are rejected with "Invalid graph contract"), `curationExportedOn`, `nodes`, `relations` and `globalRoots`
 are required. An explicitly empty root list is valid; a missing
 configuration fails. Identities are QIDs or persistent `LOCAL:` identities,
 independent of the label and of the display parent. Every node carries a required boolean `isOverview`; a node with `isOverview: false` is a genre, and the overview fields (`overviewType`, `overviewProvenance`) are accepted only when it is `true`; `isUmbrella` is required on an overview and optional on a genre (absent means `false`).
@@ -19,6 +19,7 @@ independent of the label and of the display parent. Every node carries a require
 | `classification` | Non-overview → non-overview, non-overview → overview, overview → overview | A genre target is the lineage; an overview target is geography |
 | `derivation` | Non-overview → non-overview, acyclic | Historical filiation; descriptive, no access |
 | `influence` | Non-overview → non-overview, acyclic | Influence; descriptive, no access |
+| `succession` | Overview → overview, distinct, never also a `classification`; acyclic with `membership` | Predecessor overview → successor overview; not containment |
 
 An overview cannot be classified under a non-overview genre. `parents`, `children`, `ancestors`
 and `descendants` take a view name:
@@ -28,8 +29,8 @@ and `descendants` take a view name:
 | `classification` | Every `classification` relation of the payload |
 | `lineage` | `classification` with a genre target; each edge is computed `restricted` or `expression` |
 | `membership` | `classification` with an overview target |
-| `derivation`, `influence` | The payload relations of the same name |
-| `restricted` | Computed: `membership` plus the `restricted` lineage edges |
+| `derivation`, `influence`, `succession` | The payload relations of the same name |
+| `restricted` | Computed: `membership` and `succession` plus the `restricted` lineage edges |
 
 `derivation` implies influence, so the validator rejects an explicit `influence`
 that doubles a `derivation` on the same directed pair. `classification` does not
@@ -50,11 +51,11 @@ A regional expression is a regional genre classified under its style. This
 classification replaces the former `expression_style` relation. Contract 4
 removed `anchoring` and the `expression` node kind; contract 5 replaces
 `regional_membership` with `classification` to an overview and renames
-`canonicalRoots` to `globalRoots` and the `canonical` state to `global`. Contract 6 replaces the node `kind` by the required boolean `isOverview`; an overview is always `regional` and is its own region.
+`canonicalRoots` to `globalRoots` and the `canonical` state to `global`. Contract 6 replaces the node `kind` by the required boolean `isOverview`; an overview is always `regional` and is its own region. Contract 7 adds the `succession` relation: a historical overview points to the overview that replaced it (the USSR to Russia). It is not containment, so the "broader than its classification parent" check and the overview `isUmbrella` rule ignore it, while access, selection, normalization and region reduction climb it like a membership.
 
 Relations and global roots carry `decisionId`, `source` and `rationale`.
 `displayParentId`, when present, designates a classification parent (or an
-overview parent for an overview); it never chooses the state or the population.
+overview parent for an overview), or a `succession` parent; it never chooses the state or the population.
 Unknown references, identity or relation duplicates, cycles and contradictions
 fail before a snapshot is returned.
 
@@ -261,7 +262,7 @@ Migration `0023` replaces the scopes `all`, `canonical` and `regional` with `res
 `extended` and `expressions` and drops the old access rows. It does not convert stored payloads:
 datasets and archived revisions stay in their earlier contract, the migration logs a warning per
 dataset, and `merge_graph_nodes` and `restore_graph` fail with "re-import required". Re-import each
-graph with `replace_graph` in contract 6 (until then `select_tracks` finds no descendants); the
+graph with `replace_graph` in contract 7 (until then `select_tracks` finds no descendants); the
 identities that contract 4 removes (`expression` nodes, `anchoring` relations) need explicit
 retirements. A genre with no region of its own and several regional parents has a `restricted`
 edge to each of them, as the classification rule computes per edge. With `include_descendants=False`,
@@ -277,6 +278,13 @@ Migration `0027` converts stored datasets and archived revisions from contract 5
 contract 6 in place (`kind` becomes `isOverview`), sets the `state` of overview nodes to
 `regional` and makes the column non-null. Reversing it restores `kind` and sets the state of
 the overviews of each dataset back to `NULL`.
+
+Migration `0028` converts stored datasets and archived revisions from contract 6 to
+contract 7 in place: a `classification` between two overviews whose provenance decision is
+`gold:lineage-succession` becomes `succession`, and each overview's `isUmbrella` is recomputed
+(an overview with only succession children is no longer umbrella unless it is current). Reversing it
+retypes every `succession` to `classification` (dropping one that duplicates a classification) and
+recomputes `isUmbrella`. Stored access rows are recomputed by the next publication.
 The criteria tree name `canonical` is now `global`; the criteria table belongs to the
 consumer, which needs its own migration (see the fixture application's `0027`).
 

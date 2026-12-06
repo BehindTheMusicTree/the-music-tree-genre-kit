@@ -144,7 +144,7 @@ def test_c04_listed_root_cannot_be_a_regional_member(payload):
 def test_c05_explicit_empty_roots_is_valid():
     graph = GenreGraph(
         {
-            "contractVersion": 6,
+            "contractVersion": 7,
             "curationExportedOn": "2026-11-14T00:00:00Z",
             "globalRoots": [],
             "relations": [],
@@ -923,3 +923,134 @@ def test_overview_cannot_be_classified_under_a_genre(payload):
 def test_state_rejects_an_unknown_identity(payload):
     with pytest.raises(KeyError):
         GenreGraph(payload).state(ref("nowhere"))
+
+
+# Contract 7: ``succession`` links a predecessor overview to its successor and is never containment.
+
+
+def succession_payload(extra_nodes=(), extra_relations=(), succession_kind="succession"):
+    """R (Russia, current), U (USSR, historical), E under U, RE a Russian expression of E."""
+    return {
+        "contractVersion": 7,
+        "curationExportedOn": "2026-11-14T00:00:00Z",
+        "nodes": [
+            overview("r"),
+            overview("u", overview_type="historical"),
+            genre("e"),
+            genre("re"),
+            *extra_nodes,
+        ],
+        "relations": [
+            relation("u", "r", succession_kind),
+            relation("e", "u"),
+            relation("re", "e"),
+            relation("re", "r"),
+            *extra_relations,
+        ],
+        "globalRoots": [],
+    }
+
+
+def test_succession_case_validates_where_a_classification_was_broader():
+    with pytest.raises(
+        GraphValidationError, match=r"Genre is broader than its classification parent: LOCAL:re -> LOCAL:e"
+    ):
+        GenreGraph(succession_payload(succession_kind="classification"))
+    graph = GenreGraph(succession_payload())
+    assert graph.regions(ref("re")) == {ref("r")}
+    assert graph.regions(ref("e")) == {ref("u")}
+    assert graph.edge_kind(ref("re"), ref("e")) == "expression"
+    assert graph.parents(ref("u"), "succession") == {ref("r")}
+    assert graph.children(ref("r"), "succession") == {ref("u")}
+    assert graph.ancestors(ref("u"), "succession") == {ref("r")}
+    assert graph.descendants(ref("r"), "succession") == {ref("u")}
+    assert graph.parents(ref("u"), "membership") == set()
+    assert graph.parents(ref("u"), "classification") == set()
+    assert graph.selected_nodes(ref("r"), scope="restricted") == {ref(k) for k in ("r", "u", "e", "re")}
+    assert graph.normalize_attributions(map(ref, ["r", "e"])) == {ref("e")}
+
+
+def test_historical_overview_with_only_succession_children_is_not_an_umbrella():
+    extra = [overview("u2", umbrella=False, overview_type="historical")]
+    GenreGraph(succession_payload(extra, [relation("u2", "r", "succession")]))
+    extra = [overview("u2", umbrella=True, overview_type="historical")]
+    with pytest.raises(GraphValidationError, match="Contradictory isUmbrella"):
+        GenreGraph(succession_payload(extra, [relation("u2", "r", "succession")]))
+
+
+def test_succession_between_overviews_only():
+    with pytest.raises(GraphValidationError, match="Invalid succession scope"):
+        GenreGraph(succession_payload(extra_relations=[relation("e", "r", "succession")]))
+    with pytest.raises(GraphValidationError, match="Invalid succession scope"):
+        GenreGraph(succession_payload(extra_relations=[relation("r", "r", "succession")]))
+
+
+def test_succession_duplicates_are_rejected():
+    with pytest.raises(GraphValidationError, match="Duplicate succession relation"):
+        GenreGraph(succession_payload(extra_relations=[relation("u", "r", "succession")]))
+    with pytest.raises(GraphValidationError, match="Succession duplicates a classification"):
+        GenreGraph(succession_payload(extra_relations=[relation("u", "r")]))
+
+
+def test_succession_and_membership_cycle_is_rejected():
+    with pytest.raises(GraphValidationError, match="Cycle in regional ancestry"):
+        GenreGraph(succession_payload(extra_relations=[relation("r", "u")]))
+
+
+def test_succession_display_parent():
+    payload = succession_payload()
+    node(payload, "u")["displayParentId"] = ref("r")
+    node(payload, "re")["displayParentId"] = ref("e")
+    GenreGraph(payload)
+    node(payload, "re")["displayParentId"] = ref("u")
+    with pytest.raises(GraphValidationError, match="Display parent is not an accepted parent"):
+        GenreGraph(payload)
+
+
+def test_succession_reduces_genre_memberships_but_not_overview_ones():
+    extra = [genre("g"), genre("c"), overview("x", umbrella=False, overview_type="historical")]
+    relations = [
+        relation("g", "u"),
+        relation("g", "r"),
+        relation("c", "g"),
+        relation("x", "u"),
+        relation("x", "r"),
+    ]
+    graph = GenreGraph(succession_payload(extra, relations))
+    assert graph.regions(ref("g")) == {ref("u"), ref("r")}
+    assert graph.regions(ref("c")) == {ref("u")}
+    reduced = graph.reduced_regional_relations()
+    assert (ref("g"), ref("u")) in reduced
+    assert (ref("g"), ref("r")) not in reduced
+    assert {(ref("x"), ref("u")), (ref("x"), ref("r"))} <= reduced
+
+
+def test_succession_ancestry_subgraph_keeps_the_succession_edge():
+    graph = GenreGraph(succession_payload())
+    subgraph = graph.ancestry_subgraph(ref("u"))
+    assert [(r["childId"], r["parentId"], r["type"]) for r in subgraph["relations"]] == [
+        (ref("u"), ref("r"), "succession")
+    ]
+    assert {n["id"] for n in subgraph["nodes"]} == {ref("u"), ref("r")}
+
+
+def test_merging_a_predecessor_into_its_successor_drops_the_succession():
+    merged = GenreGraph(succession_payload()).merged(ref("u"), ref("r"), provenance("merge"))
+    assert ref("u") not in merged.node_ids
+    assert merged.parents(ref("e"), "membership") == {ref("r")}
+    assert merged.children(ref("r"), "succession") == set()
+
+
+def test_merge_that_turns_a_succession_into_a_classification_keeps_the_classification():
+    extra = [overview("u3", umbrella=False, overview_type="historical")]
+    relations = [relation("u3", "r"), relation("u3", "u", "succession")]
+    graph = GenreGraph(succession_payload(extra, relations))
+    merged = graph.merged(ref("u"), ref("r"), provenance("merge"))
+    assert merged.parents(ref("u3"), "classification") == {ref("r")}
+    assert merged.parents(ref("u3"), "succession") == set()
+
+
+def test_contract_6_is_rejected(payload):
+    payload["contractVersion"] = 6
+    with pytest.raises(GraphValidationError, match="Invalid graph contract"):
+        GenreGraph(payload)
