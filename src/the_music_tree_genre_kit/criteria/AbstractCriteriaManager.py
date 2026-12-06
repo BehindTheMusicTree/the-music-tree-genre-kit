@@ -937,21 +937,20 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
             roots_with_pop_child.add(criteria.root_id)
 
     def _raise_for_known_constraint(self, error: IntegrityError) -> None:
-        error_message = str(error)
-        if constraint_violated(model=self.model, error_message=error_message, constraint_name="non_empty_name"):
+        if constraint_violated(error, "non_empty_name"):
             raise AppValidationException(
                 field_name=Fields.NAME_PUBLIC,
                 message=_("Name cannot be empty"),
                 field_validation_error_code=FieldValidationErrorCode.NAME_EMPTY,
             )
-        if constraint_violated(model=self.model, error_message=error_message, constraint_name="unique_name_per_user"):
+        if constraint_violated(error, "unique_name_per_user"):
             raise AppValidationException(
                 field_name=Fields.NAME_PUBLIC,
                 message=_("A criteria name is already used"),
                 field_validation_error_code=FieldValidationErrorCode.NAME_DUPLICATE,
             )
         image_constraint = f"{self.model._meta.app_label}_genre_image_complete"
-        if constraint_violated(model=self.model, error_message=error_message, constraint_name=image_constraint):
+        if constraint_violated(error, image_constraint):
             raise AppValidationException(
                 field_name=InputFields.IMAGE,
                 message=_("An image needs a url, a page url and a license, or none of them"),

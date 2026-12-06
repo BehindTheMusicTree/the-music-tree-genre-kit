@@ -57,7 +57,8 @@ Graph nodes retain their identity after retirement. Each removed identity requir
 `{target: identity | null, provenance: {decisionId, source, rationale}}` decision. Publication
 archives complete assignment sets, remaps in SQL, and unions original, destination and retirement
 evidence atomically. Closure replacement stages and diffs dataset-owned rows rather than rewriting
-unchanged rows. PostgreSQL staging uses COPY and ANALYZE; SQLite is supported explicitly.
+unchanged rows. The Django kit requires PostgreSQL; staging uses COPY and ANALYZE.
+The standalone `the-music-tree-genre-graph` package does not require a database.
 
 `replace_track_attributions` accepts `{identity: [evidence, ...]}`, an `expected_revision`
 graph token and an `expected_assignment_revision` token. `None` creates a song's first assignment

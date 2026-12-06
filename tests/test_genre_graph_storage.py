@@ -811,13 +811,9 @@ def test_staged_publication_preserves_complete_sets_empty_tokens_and_reviewed_re
         desired = "desired_" + uuid4().hex
         quote = connection.ops.quote_name
         with connection.cursor() as cursor:
+            cursor.execute(f"CREATE TEMPORARY TABLE {quote(population)} (track_id uuid PRIMARY KEY)")
             cursor.execute(
-                f"CREATE TEMPORARY TABLE {quote(population)} (track_id char(32) PRIMARY KEY)"
-                if connection.vendor == "sqlite"
-                else f"CREATE TEMPORARY TABLE {quote(population)} (track_id uuid PRIMARY KEY)"
-            )
-            cursor.execute(
-                f"CREATE TEMPORARY TABLE {quote(desired)} (track_id {'char(32)' if connection.vendor == 'sqlite' else 'uuid'}, node_id bigint, evidence_id bigint)"
+                f"CREATE TEMPORARY TABLE {quote(desired)} (track_id uuid, node_id bigint, evidence_id bigint)"
             )
             prepared = [Track._meta.pk.get_db_prep_value(song.pk, connection) for song in (first, empty)]
             cursor.executemany(f"INSERT INTO {quote(population)} VALUES (%s)", [(pk,) for pk in prepared])
@@ -885,13 +881,10 @@ def _publish_staged(locked, rows, population_tracks, **options):
     """Publish `rows` ((track, identity, evidence) tuples) for `population_tracks` through temporary staging tables."""
     population, desired = "population_" + uuid4().hex, "desired_" + uuid4().hex
     quote = connection.ops.quote_name
-    uuid_type = "char(32)" if connection.vendor == "sqlite" else "uuid"
     prep = Track._meta.pk.get_db_prep_value
     with connection.cursor() as cursor:
-        cursor.execute(f"CREATE TEMPORARY TABLE {quote(population)} (track_id {uuid_type} PRIMARY KEY)")
-        cursor.execute(
-            f"CREATE TEMPORARY TABLE {quote(desired)} (track_id {uuid_type}, node_id bigint, evidence_id bigint)"
-        )
+        cursor.execute(f"CREATE TEMPORARY TABLE {quote(population)} (track_id uuid PRIMARY KEY)")
+        cursor.execute(f"CREATE TEMPORARY TABLE {quote(desired)} (track_id uuid, node_id bigint, evidence_id bigint)")
         cursor.executemany(
             f"INSERT INTO {quote(population)} VALUES (%s)", [(prep(song.pk, connection),) for song in population_tracks]
         )
@@ -986,7 +979,6 @@ def test_staged_publication_writes_never_read_their_target(dataset):
     assert all(sql.count(target) == 1 for sql, target in zip(inserts, targets, strict=True))
 
 
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="Volume first load is checked on PostgreSQL only")
 def test_staged_publication_first_load_at_volume(dataset):
     count = 20000
     Track.objects.bulk_create([Track(title=f"Bulk {i}") for i in range(count)], batch_size=5000)
@@ -1065,7 +1057,6 @@ def test_staged_publication_write_failure_leaves_nothing(dataset):
     assert not GenreGraphAttribution.objects.filter(track=song, dataset=dataset).exists()
 
 
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="Row guards are bypassed on PostgreSQL only")
 def test_staged_publication_bypass_resets_after_error_and_guards_stay_active(dataset, django_user_model):
     (song,) = tracks("Guarded")
 
@@ -1167,9 +1158,7 @@ def test_permanent_nodes_cannot_be_deleted_and_recreated(dataset, payload, retir
 
 
 def test_retirement_preserves_single_assignment_constraint_and_evidence(dataset, payload):
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    immediate_constraints()
     (song,) = tracks("Singular membership")
     assign(dataset, song, "french-dub")
     reviewed = assignment_revision(dataset, song)
@@ -1201,9 +1190,8 @@ def test_retirement_preserves_single_assignment_constraint_and_evidence(dataset,
 
 
 def immediate_constraints():
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
 
 
 def test_assignment_api_rejects_several_nodes_per_track(dataset):
@@ -1270,12 +1258,11 @@ def test_staged_publication_rejects_several_nodes_per_track(dataset):
         evidence = register_evidence(locked, [provenance("staged")])["staged"]
         population, desired = "population_" + uuid4().hex, "desired_" + uuid4().hex
         quote = connection.ops.quote_name
-        uuid_type = "char(32)" if connection.vendor == "sqlite" else "uuid"
         pk = Track._meta.pk.get_db_prep_value(song.pk, connection)
         with connection.cursor() as cursor:
-            cursor.execute(f"CREATE TEMPORARY TABLE {quote(population)} (track_id {uuid_type} PRIMARY KEY)")
+            cursor.execute(f"CREATE TEMPORARY TABLE {quote(population)} (track_id uuid PRIMARY KEY)")
             cursor.execute(
-                f"CREATE TEMPORARY TABLE {quote(desired)} (track_id {uuid_type}, node_id bigint, evidence_id bigint)"
+                f"CREATE TEMPORARY TABLE {quote(desired)} (track_id uuid, node_id bigint, evidence_id bigint)"
             )
             cursor.execute(f"INSERT INTO {quote(population)} VALUES (%s)", [pk])
             cursor.executemany(
@@ -1289,9 +1276,8 @@ def test_staged_publication_rejects_several_nodes_per_track(dataset):
     assert not GenreGraphAttribution.objects.exists()
 
 
-# PostgreSQL requires an outermost REPEATABLE READ snapshot, so the default test transaction cannot wrap it; SQLite's
-# flush would trip the immutable-audit triggers, so only use real transactions where needed.
-_SNAPSHOT_DB = pytest.mark.django_db(transaction=connection.vendor == "postgresql")
+# An outermost REPEATABLE READ snapshot cannot run inside the default test transaction.
+_SNAPSHOT_DB = pytest.mark.django_db(transaction=True)
 
 
 def _dataset_selects(queries):
@@ -1420,7 +1406,6 @@ def test_migration_0023_downgrade_clears_new_scope_rows_before_the_old_constrain
     assert not GenreGraphAccess.objects.exists()
 
 
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="Plan shape is checked on PostgreSQL only")
 @pytest.mark.django_db
 def test_affected_select_keeps_exists_out_of_per_row_subplans(dataset):
     def subplans(node):
@@ -1478,7 +1463,6 @@ def test_selected_attributions_empty_for_inactive_node_and_bare_expressions(data
         selected_attributions(node=node, scope="bogus")
 
 
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="Plan shape is checked on PostgreSQL only")
 @pytest.mark.django_db(transaction=True)
 def test_selected_attributions_read_an_index_only_scan(dataset):
     """Cold, each attribution heap page is a random read: a mid-size genre took 17 s on staging."""

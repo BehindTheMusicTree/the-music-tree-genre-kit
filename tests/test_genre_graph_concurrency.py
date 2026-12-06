@@ -1,4 +1,4 @@
-"""Real database locks: SQLite intentionally cannot stand in for these checks."""
+"""PostgreSQL locking and transaction isolation checks."""
 
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -32,12 +32,6 @@ from the_music_tree_genre_kit.genre_graph.storage import (
 from the_music_tree_genre_kit.track.Track import Track
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-@pytest.fixture(autouse=True)
-def postgres_only():
-    if connection.vendor != "postgresql":
-        pytest.skip("Requires explicit PostgreSQL test settings")
 
 
 @pytest.fixture

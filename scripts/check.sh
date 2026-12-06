@@ -17,5 +17,5 @@ if [ "$target" != test ]; then
 fi
 if [ "$target" != lint ]; then
   # -P keeps the working directory off sys.path, so a broken install is not hidden.
-  uv run --frozen python -P -m pytest
+  uv run --frozen --with 'psycopg[binary]' python -P -m pytest
 fi

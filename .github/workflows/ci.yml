@@ -25,16 +25,6 @@ jobs:
       python-version: "3.14"
       uv-sync-args: "--all-extras"
 
-  pytest:
-    needs: [route]
-    if: needs.route.outputs.applicable == 'true'
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/python-check.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373 # v6.9.0
-    with:
-      target: test
-      python-version: "3.14"
-      coverage-artifact: coverage-pytest
-      uv-sync-args: "--all-extras"
-
   graph-range:
     needs: [route]
     if: needs.route.outputs.applicable == 'true'
@@ -47,22 +37,6 @@ jobs:
           python-version: "3.14"
       - run: uv sync --frozen --all-extras
       - run: uv run --frozen python scripts/check_graph_range.py
-
-  migration-check:
-    needs: [route]
-    if: needs.route.outputs.applicable == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      DJANGO_SETTINGS_MODULE: tests.settings
-      PYTHONPATH: .
-    steps:
-      - uses: actions/checkout@v5.0.1
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.14"
-      - run: uv sync --frozen --all-extras
-      - run: uv run --frozen django-admin makemigrations fixture_app the_music_tree_genre_kit --check --dry-run
 
   pytest-postgres:
     needs: [route]
@@ -78,7 +52,7 @@ jobs:
           - name: psycopg2
             dependency: psycopg2-binary==2.9.11
     runs-on: ubuntu-latest
-    services:
+    services: &postgres_service
       postgres:
         image: postgres:16-alpine
         env:
@@ -93,7 +67,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
+    env: &postgres_test_env
       POSTGRES_TEST_DATABASE: graph_test
       POSTGRES_TEST_USER: graph_test
       POSTGRES_TEST_HOST: 127.0.0.1
@@ -104,10 +78,17 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv sync --frozen --all-extras
-      # Covers the PostgreSQL-only paths; the coverage job merges this report with the SQLite one.
+      - name: Check fixture and package migrations
+        if: matrix.driver.name == 'psycopg3'
+        env:
+          DJANGO_SETTINGS_MODULE: tests.settings
+          PYTHONPATH: .
+        run: >-
+          uv run --frozen --with '${{ matrix.driver.dependency }}' django-admin makemigrations
+          fixture_app the_music_tree_genre_kit --check --dry-run
       - run: >-
           uv run --frozen --with '${{ matrix.driver.dependency }}' pytest
-          --ds=tests.postgres_settings --create-db --cov-report=xml:coverage-postgres-${{ matrix.driver.name }}.xml
+          --create-db --cov-report=xml:coverage-postgres-${{ matrix.driver.name }}.xml
           --cov-fail-under=0
       - uses: actions/upload-artifact@v4
         with:
@@ -124,6 +105,8 @@ jobs:
     strategy:
       matrix:
         python: ["3.12", "3.14"]
+    services: *postgres_service
+    env: *postgres_test_env
     steps:
       - uses: actions/checkout@v5.0.1
       - uses: astral-sh/setup-uv@v5
@@ -135,7 +118,7 @@ jobs:
       - run: bash scripts/check-graph-distributions.sh '${{ matrix.python }}'
 
   coverage:
-    needs: [route, pytest, pytest-postgres]
+    needs: [route, pytest-postgres]
     if: needs.route.outputs.applicable == 'true'
     uses: BehindTheMusicTree/github-workflows/.github/workflows/coverage.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373 # v6.9.0
     with:
@@ -144,7 +127,7 @@ jobs:
   tests-success:
     name: Tests success
     if: always()
-    needs: [route, pytest, graph-range, migration-check, pytest-postgres, pure-graph, coverage]
+    needs: [route, graph-range, pytest-postgres, pure-graph, coverage]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

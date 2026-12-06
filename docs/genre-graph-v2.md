@@ -152,7 +152,7 @@ The C/X/M/R/E IDs in test names refer to the matrix
 cover the in-memory contract, storage and its SQL selections. The PostgreSQL
 tests use a minimal application and the kit's real migrations; they check
 concurrent creations, revision conflicts and the consistency of locked reads.
-They are skipped under SQLite and run in a separate CI job. Catalog migration,
+CI runs the Django suite with both psycopg3 and psycopg2. Catalog migration,
 consumer caches, geohistorical decisions and the end-to-end replay remain open
 with their owners.
 
@@ -171,7 +171,7 @@ No track is deleted.
 
 A track carries at most one node per dataset. `GenreGraphAttribution.dataset` is
 denormalized from the node and immutable (composite foreign key
-`(dataset_id, node_id)` on PostgreSQL, equivalent triggers on SQLite), and
+`(dataset_id, node_id)`), and
 `UNIQUE(dataset_id, track_id)` applies across the whole kit, including direct SQL
 writes. `replace_track_attributions` and `restore_track_attributions` reject more
 than one identity, and `publish_staged_attributions` rejects a staged set with
@@ -193,7 +193,7 @@ by the consumer keeps its access scope and its playability criteria. Counts use
 distinct tracks, including when a node has several access paths.
 
 To render several results with their tokens, evaluate all the querysets inside
-`graph_read_snapshot()`, after authentication. Under PostgreSQL, this context
+`graph_read_snapshot()`, after authentication. This context
 opens an outer REPEATABLE READ, READ ONLY transaction; readers can overlap and do
 not block a concurrent publication. `graph_read_transaction(key=...)` also loads
 the dataset in that snapshot, without `payload` (deferred); pass
@@ -217,8 +217,8 @@ stale revision fails before the evidence is recorded.
 `revision` identifies the graph; `membership_revision` invalidates the
 populations. A graph replacement changes both. Attribution triggers change the
 latter for inserts, updates and deletes, including bulk writes and cascading
-track deletions. Under PostgreSQL, transition tables limit invalidation to once
-per dataset and SQL statement. SQLite uses per-row triggers. A rollback cancels
+track deletions. PostgreSQL transition tables limit invalidation to once
+per dataset and SQL statement. A rollback cancels
 the tokens along with the mutations. The concept and closure index is internal:
 modifying it directly through ORM or SQL is not a graph-editing contract.
 Changes to relations, global roots and types go through `replace_graph`.
@@ -241,7 +241,7 @@ migration mappings and other projections separately.
 
 ## Python compatibility and installation
 
-The Django kit requires Python 3.14. The independent package
+The Django kit requires Python 3.14 and PostgreSQL. The independent package
 `the-music-tree-genre-graph`, in `packages/genre-graph`, accepts Python 3.12 and
 depends only on `jsonschema`. Producers import `GenreGraph`,
 `GraphValidationError` and `load_genre_graph_schema` from
@@ -249,7 +249,7 @@ depends only on `jsonschema`. Producers import `GenreGraph`,
 kit's dependency range is declared in the root `pyproject.toml`. CI builds the wheel and the
 sdist and replays the same tests outside the workspace on Python 3.12 and 3.14,
 without Django. It also installs the kit's wheel and sdist with an explicit pure
-wheel on Python 3.14 and replays the SQLite storage tests. These checks validate
+wheel on Python 3.14 and replays the PostgreSQL storage tests. These checks validate
 the local artifacts, not their availability on a public index.
 
 The workspace's uv source is not passed on to consumer projects. A Git

@@ -10,8 +10,10 @@ from .models import GenreGraphAccess, GenreGraphNode, GraphScope
 
 
 def replace_access(dataset, graph, nodes):
-    if connection.vendor not in {"postgresql", "sqlite"}:
-        raise GraphValidationError("Reference graphs require PostgreSQL or SQLite")
+    if connection.vendor != "postgresql":
+        raise GraphValidationError("Reference graphs require PostgreSQL")
+    from django.db.backends.postgresql.psycopg_any import is_psycopg3
+
     quote = connection.ops.quote_name
     table = quote(GenreGraphAccess._meta.db_table)
     stage = quote(f"graph_access_stage_{uuid4().hex}")
@@ -27,21 +29,16 @@ def replace_access(dataset, graph, nodes):
             f"CREATE TEMPORARY TABLE {stage} (ancestor_id bigint, scope varchar(16), descendant_id bigint, "
             "PRIMARY KEY (ancestor_id, scope, descendant_id))"
         )
-        if connection.vendor == "postgresql":
-            from django.db.backends.postgresql.psycopg_any import is_psycopg3
-
-            copy_sql = f"COPY {stage} (ancestor_id, scope, descendant_id) FROM STDIN"
-            if is_psycopg3:
-                with cursor.copy(copy_sql) as copy:
-                    for row in desired():
-                        copy.write_row(row)
-            else:
-                with TemporaryFile(mode="w+", encoding="utf-8") as rows:
-                    rows.writelines(f"{ancestor}\t{scope}\t{descendant}\n" for ancestor, scope, descendant in desired())
-                    rows.seek(0)
-                    cursor.copy_expert(copy_sql, rows)
+        copy_sql = f"COPY {stage} (ancestor_id, scope, descendant_id) FROM STDIN"
+        if is_psycopg3:
+            with cursor.copy(copy_sql) as copy:
+                for row in desired():
+                    copy.write_row(row)
         else:
-            cursor.executemany(f"INSERT INTO {stage} VALUES (%s, %s, %s)", desired())
+            with TemporaryFile(mode="w+", encoding="utf-8") as rows:
+                rows.writelines(f"{ancestor}\t{scope}\t{descendant}\n" for ancestor, scope, descendant in desired())
+                rows.seek(0)
+                cursor.copy_expert(copy_sql, rows)
         cursor.execute(f"ANALYZE {stage}")
         cursor.execute(
             f"DELETE FROM {table} WHERE dataset_id = %s AND NOT EXISTS (SELECT 1 FROM {stage} s "

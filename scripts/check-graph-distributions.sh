@@ -39,7 +39,7 @@ if [[ "$graph_python" == "3.14" ]]; then
     uv venv --python "$graph_python" .venv
     uv pip install --python .venv/bin/python "$kit_artifact" \
       "$repo_root"/dist/genre-graph/the_music_tree_genre_graph-*.whl \
-      pytest==8.1.1 pytest-django==4.8.0
+      'psycopg[binary]' pytest==8.1.1 pytest-django==4.8.0
     .venv/bin/python -m pytest --rootdir=. -c pytest.ini -p no:cacheprovider \
       --ds=tests.settings tests/test_genre_graph_storage.py
     rm -rf .venv
