@@ -41,7 +41,7 @@ Contract 6 mapping: the node `kind` became the required boolean `isOverview`, an
 | R06 | Song → Breton rock and Brittany; Breton rock → Brittany → France | Remove redundant direct song/genre links only with preserved paths; same access, no Brittany refinement flag |
 | R07 | R06 plus independent non-redundant umbrella attribution | Independent refinement flag remains |
 | R08 | Kingdom of France → France | Historical songs accessible from France; modern French songs do not flow down into Kingdom of France |
-| R09 | Succession, conquest, geographic overlap or similar display geometry alone | No automatically accepted membership; missing periods are unknown, not timeless |
+| R09 | Succession, conquest, geographic overlap or similar display geometry alone | No automatically accepted membership; missing periods are unknown, not timeless. A succession between overviews is the explicit `succession` relation, which is not membership |
 | R10 | Tradition spans two historical contexts without context-wide inclusion | Both memberships allowed with evidence; no inferred parent relation between contexts |
 | R11 | Unknown candidate versus previously justified membership | Candidate transmits no songs; justified relation retained absent proven redundancy |
 | R12 | Parentless regional root and several independent regional roots | Nodes and songs exported; no fabricated parent |

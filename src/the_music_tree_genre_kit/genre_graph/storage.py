@@ -31,8 +31,8 @@ class GraphRevisionConflict(GraphValidationError):
 
 def load_stored_graph(payload: dict, *, key: str) -> GenreGraph:
     """Parse a stored payload; one in an earlier contract needs a re-import, not a retry."""
-    if payload.get("contractVersion") != 6:
-        raise GraphValidationError(f"Stored graph {key} is not in contract 6: re-import required")
+    if payload.get("contractVersion") != 7:
+        raise GraphValidationError(f"Stored graph {key} is not in contract 7: re-import required")
     return GenreGraph(payload)
 
 

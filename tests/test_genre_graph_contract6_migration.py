@@ -67,7 +67,7 @@ def test_contract_6_migration_converts_stored_graphs_and_overview_states():
         stored = new.get_model(APP, "GenreGraphDataset").objects.get(pk="contract")
         archived = new.get_model(APP, "GenreGraphRevision").objects.get(revision=revision)
         assert stored.payload == archived.payload == payload_v6()
-        graph = GenreGraph(stored.payload)
+        graph = GenreGraph({**stored.payload, "contractVersion": 7})  # nothing else differs in this payload
         assert graph.state("LOCAL:france") == "regional"
         assert graph.regions("LOCAL:france") == {"LOCAL:france"}
         states = dict(new.get_model(APP, "GenreGraphNode").objects.values_list("identity", "state"))
