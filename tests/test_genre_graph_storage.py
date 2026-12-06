@@ -1505,4 +1505,9 @@ def test_selected_attributions_read_an_index_only_scan(dataset):
         plan = json.loads(plan) if isinstance(plan, str) else plan
     scans = [n for n in plan_nodes(plan[0]["Plan"]) if n.get("Relation Name") == table]
     assert scans, plan
-    assert all(n["Node Type"] == "Index Only Scan" and n["Heap Fetches"] == 0 for n in scans), plan
+    assert all(
+        n["Node Type"] == "Index Only Scan"
+        and n["Index Name"] == "graph_attribution_node_cover"
+        and n["Heap Fetches"] == 0
+        for n in scans
+    ), plan
