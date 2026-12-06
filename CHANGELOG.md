@@ -9,6 +9,17 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.78.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.77.1...v0.78.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **db:** require PostgreSQL and drop SQLite support ([#383](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/383))
+
+### Features
+
+* **db:** require PostgreSQL and drop SQLite support ([#383](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/383)) ([6abd181](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/6abd181b85e48cfa62272ebcc7309b1f3731fd45))
+
 ## [0.77.1](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.77.0...v0.77.1) (2026-12-06)
 
 
