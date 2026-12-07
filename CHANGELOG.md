@@ -9,6 +9,17 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.79.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.78.0...v0.79.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **genre-graph:** store graph metadata in columns, keep the payload in revisions ([#385](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/385))
+
+### Features
+
+* **genre-graph:** store graph metadata in columns, keep the payload in revisions ([#385](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/385)) ([55abcbe](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/55abcbe89062045023da5286eb8125321e587d4d))
+
 ## [0.78.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.77.1...v0.78.0) (2026-12-06)
 
 
