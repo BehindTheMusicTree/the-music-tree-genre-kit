@@ -9,6 +9,17 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.80.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.79.0...v0.80.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **criteria:** the criteria lineage, ascendants, additional_primary_parents and secondary_parents are removed; tree import rejects primary_parents/secondary_parents.
+
+### Features
+
+* **criteria:** remove the criteria lineage and multi-parent links ([#387](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/387)) ([cbcff05](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/cbcff053866fe209bcb3d1ff14c3834cd042cef9))
+
 ## [0.79.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.78.0...v0.79.0) (2026-12-07)
 
 
