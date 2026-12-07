@@ -164,11 +164,11 @@ def test_import_criteria_tree_sets_ascendant_lineage_with_correct_degrees(user, 
     child = Genre.objects.get(user=user, _name="House")
     grandchild = Genre.objects.get(user=user, _name="Deep House")
 
-    assert {c.pk for c in child.ascendants.all()} == {root.pk}
-    assert {c.pk for c in grandchild.ascendants.all()} == {root.pk, child.pk}
-
-    grandchild_rels_by_ascendant = {rel.ascendant_id: rel.degree for rel in grandchild.ascendants_rels.all()}
-    assert grandchild_rels_by_ascendant == {child.pk: 1, root.pk: 2}
+    assert set(child.primary_ascendants()) == {root.pk}
+    assert {pk: degree for pk, (_ascendant, degree) in grandchild.primary_ascendants().items()} == {
+        child.pk: 1,
+        root.pk: 2,
+    }
 
 
 @pytest.mark.django_db

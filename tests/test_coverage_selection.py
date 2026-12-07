@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import IntegerField, Value
 from rest_framework.exceptions import ValidationError
 
-from tests.fixture_app.models import Criteria, CriteriaLineageRel, CriteriaPlaylist
+from tests.fixture_app.models import Criteria, CriteriaPlaylist
 from the_music_tree_genre_kit.criteria.selection.counts import CriteriaCoverageCounts
 from the_music_tree_genre_kit.criteria.selection.coverage import (
     CriteriaCoverage,
@@ -44,7 +44,7 @@ def test_coverage_defaults_and_requires_selection():
 
 
 @pytest.mark.django_db
-def test_selection_uses_primary_closure_and_preserves_population():
+def test_selection_uses_parent_closure_and_preserves_population():
     user = get_user_model().objects.create(username="owner")
     other = get_user_model().objects.create(username="other")
     kind = CriteriaType.objects.create(label="genre")
@@ -52,11 +52,7 @@ def test_selection_uses_primary_closure_and_preserves_population():
     left = make_criteria(user, kind, "left", parent=root)
     right = make_criteria(user, kind, "right", parent=root)
     leaf = make_criteria(user, kind, "leaf", parent=left)
-    secondary = make_criteria(user, kind, "secondary")
-    # Model the materialized primary closure, including a diamond via left and right.
-    for descendant, ascendant in [(left, root), (right, root), (leaf, root), (leaf, left), (leaf, right)]:
-        CriteriaLineageRel.objects.create(user=user, descendant=descendant, ascendant=ascendant, degree=1)
-    leaf.secondary_parents.add(secondary)
+    unrelated = make_criteria(user, kind, "unrelated")
     own = make_track(user, root)
     child = make_track(user, leaf)
     genreless = make_track(user, None)
@@ -69,8 +65,9 @@ def test_selection_uses_primary_closure_and_preserves_population():
 
     assert select(root.pk, CriteriaCoverage.ONLY) == {own.pk}
     assert select(root.pk, CriteriaCoverage.AND_DESCENDANTS) == {own.pk, child.pk}
-    assert select(right.pk, CriteriaCoverage.AND_DESCENDANTS) == {child.pk}
-    assert select(secondary.pk, CriteriaCoverage.AND_DESCENDANTS) == set()
+    assert select(left.pk, CriteriaCoverage.AND_DESCENDANTS) == {child.pk}
+    assert select(right.pk, CriteriaCoverage.AND_DESCENDANTS) == set()
+    assert select(unrelated.pk, CriteriaCoverage.AND_DESCENDANTS) == set()
     restricted = criteria.exclude(pk=root.pk)
     for coverage in CriteriaCoverage:
         predicate = criteria_selection_predicate(root.pk, coverage, restricted)

@@ -35,30 +35,6 @@ def test_to_internal_value_via_full_pipeline_keeps_children():
     assert validated["children"] == children
 
 
-def test_to_internal_value_keeps_primary_and_secondary_parents():
-    validated = _serializer().to_internal_value(
-        {
-            "name": "Music of Ireland",
-            "id": "Q1378776",
-            "primary_parents": ["Q7482056"],
-            "secondary_parents": ["Q188451", "Q8134"],
-        }
-    )
-
-    assert validated["primary_parents"] == ["Q7482056"]
-    assert validated["secondary_parents"] == ["Q188451", "Q8134"]
-
-
-def test_to_internal_value_rejects_blank_parent_id():
-    with pytest.raises(ValidationError) as exc_info:
-        _serializer().to_internal_value({"name": "House", "primary_parents": [""]})
-
-    converted = AppValidationException._detect_and_convert_from_drf_exception(exc_info.value)
-    assert converted is not None
-    assert converted.field == "primary_parents"
-    assert converted.errors["primary_parents"]["code"] == FieldValidationErrorCode.BLANK
-
-
 def test_validate_children_converts_none_to_empty_list():
     assert _serializer().validate_children(None) == []
 

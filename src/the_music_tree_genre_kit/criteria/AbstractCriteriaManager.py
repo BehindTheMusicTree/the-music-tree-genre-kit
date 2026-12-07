@@ -1,6 +1,6 @@
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -24,7 +24,6 @@ from the_music_tree_genre_kit.track.Fields import Fields as TrackFields
 from .AbstractCriteria import AbstractCriteria
 from .children.genre.CriteriaScene import CriteriaScene
 from .CriteriaSide import CriteriaSide
-from .CriteriaTreeName import CriteriaTreeName
 from .Fields import Fields
 from .type.CriteriaType import CriteriaType
 
@@ -44,8 +43,6 @@ class _TreeImportPlan:
     new_instances: list = field(default_factory=list)
     matched_instances: list = field(default_factory=list)
     processed_keys: set[str] = field(default_factory=set)
-    top_level_instances: list = field(default_factory=list)
-    pending_parent_refs: list = field(default_factory=list)
     locked_umbrella_by_pk: dict = field(default_factory=dict)
     locked_scene_by_pk: dict = field(default_factory=dict)
     locked_image_by_pk: dict = field(default_factory=dict)
@@ -54,7 +51,7 @@ class _TreeImportPlan:
 
 class AbstractCriteriaManager(StandardResourceManager[T]):
     """
-    Owns the pure tree-structure logic for criteria (ascendant refresh, root
+    Owns the pure tree-structure logic for criteria (root
     propagation, primary-parent track moves), plus the criteria-playlist
     orchestration around deletion (direct-track transfer to the criteria-less
     playlist) built on the sibling
@@ -63,35 +60,24 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
     subclasses via the `_on_created`/`_on_parent_changed`/`_on_renamed`/
     `_on_tracks_genre_moved`/`_on_before_delete_many` hooks.
 
-    Concrete subclasses must set `lineage_rel_model` to their concrete
-    AbstractCriteriaLineageRel subclass, and override `_get_criteria_type`
-    to return the CriteriaType their model represents. A criteria type whose
+    Concrete subclasses must override `_get_criteria_type` to return the CriteriaType their model represents. A criteria type whose
     "direct tracks" aren't simply the ones in `TrackPlaylistRel` (e.g. Genre,
     where a track's leaf FK also propagates `TrackPlaylistRel` rows to
     ancestor playlists) must override `_get_direct_tracks`.
     """
 
     model: type[T]
-    lineage_rel_model: type[models.Model]
 
     def _get_criteria_type(self) -> CriteriaType:
         """Hook: return the CriteriaType this manager's model represents. Must be overridden."""
         raise NotImplementedError
 
-    def _create_lineage_rel(self, *, user: Any, descendant: T, ascendant: T, degree: int) -> None:
-        self.lineage_rel_model.objects.create(user=user, descendant=descendant, ascendant=ascendant, degree=degree)
-
-    def _refresh_ascendants_of_instance(self, instance: T):
-        instance.ascendants_rels.all().delete()
-        for ascendant, degree in instance.primary_ascendants().values():
-            self._create_lineage_rel(user=instance.user, descendant=instance, ascendant=ascendant, degree=degree)
-
     def _primary_children(self, instance: T) -> QuerySet[T]:
-        return self.filter(models.Q(parent=instance) | models.Q(additional_primary_parents=instance)).distinct()
+        return self.filter(parent=instance)
 
     def _load_primary_graph(self, user_id: Any) -> tuple[dict[Any, Any], dict[Any, Any], dict[Any, list[Any]]]:
-        """One load of the owner's primary-parent graph: `(parent_by_pk, root_by_pk, parents_by_pk)`, where
-        `parents_by_pk` lists each row's main parent first, then its additional primary parents."""
+        """One load of the owner's parent graph: `(parent_by_pk, root_by_pk, parents_by_pk)`, where
+        `parents_by_pk` lists each row's parent (zero or one)."""
         parent_by_pk: dict[Any, Any] = {}
         root_by_pk: dict[Any, Any] = {}
         for pk, parent_id, root_id in self.filter(user_id=user_id).values_list("pk", Fields.PARENT, Fields.ROOT):
@@ -100,108 +86,23 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         parents_by_pk: dict[Any, list[Any]] = {
             pk: [parent_id] if parent_id else [] for pk, parent_id in parent_by_pk.items()
         }
-        through, child_col, parent_col = self._through_columns(Fields.ADDITIONAL_PRIMARY_PARENTS)
-        for child_pk, parent_pk in (
-            through.objects.filter(**{f"{child_col}__user_id": user_id})
-            .order_by("pk")
-            .values_list(child_col, parent_col)
-        ):
-            parents_by_pk[child_pk].append(parent_pk)
         return parent_by_pk, root_by_pk, parents_by_pk
 
-    def _through_columns(self, field_name: str) -> tuple[type[models.Model], str, str]:
-        """The auto-created through model of a self-referential M2M field, with its child and parent FK names."""
-        field = self.model._meta.get_field(field_name)
-        return field.remote_field.through, field.m2m_field_name(), field.m2m_reverse_field_name()
-
-    def _refresh_ascendants_of_instance_and_children(self, *instances: T) -> None:
-        """`_refresh_ascendants_of_instance` for `instances` and every primary descendant, computed
-        in memory from one load of the owner's primary-parent graph: one delete and one bulk insert
-        instead of per-row queries (a full tree import touches every row)."""
-        if not instances:
-            return
-        user_id = instances[0].user_id
-        _parent_by_pk, _root_by_pk, parents_by_pk = self._load_primary_graph(user_id)
-
-        children_by_pk: dict[Any, list[Any]] = defaultdict(list)
-        for pk, parent_pks in parents_by_pk.items():
-            for parent_pk in parent_pks:
-                children_by_pk[parent_pk].append(pk)
-        affected: set[Any] = set()
-        stack = [instance.pk for instance in instances]
-        while stack:
-            pk = stack.pop()
-            if pk not in affected:
-                affected.add(pk)
-                stack.extend(children_by_pk[pk])
-
-        rels = []
-        for pk in affected:
-            degree_by_ascendant: dict[Any, int] = {}
-            frontier, degree = [pk], 0
-            while frontier:
-                degree += 1
-                next_frontier = []
-                for node_pk in frontier:
-                    for parent_pk in parents_by_pk[node_pk]:
-                        if parent_pk == pk:
-                            raise ValueError(f"Cycle detected in criteria primary parents at {pk!r}")
-                        if parent_pk not in degree_by_ascendant:
-                            degree_by_ascendant[parent_pk] = degree
-                            next_frontier.append(parent_pk)
-                frontier = next_frontier
-            rels.extend(
-                self.lineage_rel_model(user_id=user_id, descendant_id=pk, ascendant_id=ascendant_pk, degree=d)
-                for ascendant_pk, d in degree_by_ascendant.items()
-            )
-        self.lineage_rel_model.objects.filter(descendant_id__in=affected).delete()
-        self.lineage_rel_model.objects.bulk_create(rels, batch_size=1000)
-
     def _validate_parents(self, instance: T) -> None:
-        """Fail fast on any broken primary/secondary parent invariant (see `AbstractCriteria`)."""
-        additional = list(instance.additional_primary_parents.all())
-        secondary = list(instance.secondary_parents.all())
-        primary = [instance.parent, *additional] if instance.parent else additional
+        """Fail fast on any broken parent invariant (see `AbstractCriteria`)."""
+        parent = instance.parent
+        if not parent:
+            return
 
-        def fail(field_name: str, message: str, code: FieldValidationErrorCode):
-            raise AppValidationException(field_name=field_name, message=message, field_validation_error_code=code)
+        def fail(message: str, code: FieldValidationErrorCode):
+            raise AppValidationException(field_name=Fields.PARENT, message=message, field_validation_error_code=code)
 
-        if additional and not instance.allows_multiple_primary_parents:
-            fail(
-                Fields.ADDITIONAL_PRIMARY_PARENTS,
-                _("Only a criteria allowing multiple primary parents can have additional primary parents"),
-                FieldValidationErrorCode.DEPENDENCY_MISSING,
-            )
-        if additional and not instance.parent:
-            fail(
-                Fields.ADDITIONAL_PRIMARY_PARENTS,
-                _("A criteria without a parent cannot have additional primary parents"),
-                FieldValidationErrorCode.DEPENDENCY_MISSING,
-            )
-        if not instance.allows_multiple_primary_parents and any(p.allows_multiple_primary_parents for p in primary):
-            fail(
-                Fields.TREE_NAME,
-                _("A child of a criteria allowing multiple primary parents must allow them too"),
-                FieldValidationErrorCode.DEPENDENCY_MISSING,
-            )
-
-        parent_ids = [p.pk for p in (*primary, *secondary)]
-        if instance.pk in parent_ids:
-            fail(Fields.PARENT, _("A criteria cannot be its own parent"), FieldValidationErrorCode.SELF_REFERENCE)
-        if len(parent_ids) != len(set(parent_ids)):
-            fail(Fields.PARENT, _("A parent can only be linked once"), FieldValidationErrorCode.DUPLICATE)
-        for parent in (*primary, *secondary):
-            if parent.type_id != instance.type_id:
-                fail(Fields.PARENT, _("A parent must have the same type"), FieldValidationErrorCode.REFERENCE_INVALID)
-            if parent.is_descendant_of(instance):
-                fail(Fields.PARENT, _("A parent cannot be a descendant"), FieldValidationErrorCode.ANCESTOR_REFERENCE)
-
-    def _set_parent_links(self, instance: T, additional_primary_parents, secondary_parents) -> None:
-        if additional_primary_parents is not None:
-            instance.additional_primary_parents.set(additional_primary_parents)
-        if secondary_parents is not None:
-            instance.secondary_parents.set(secondary_parents)
-        self._validate_parents(instance)
+        if instance.pk == parent.pk:
+            fail(_("A criteria cannot be its own parent"), FieldValidationErrorCode.SELF_REFERENCE)
+        if parent.type_id != instance.type_id:
+            fail(_("A parent must have the same type"), FieldValidationErrorCode.REFERENCE_INVALID)
+        if parent.is_descendant_of(instance):
+            fail(_("A parent cannot be a descendant"), FieldValidationErrorCode.ANCESTOR_REFERENCE)
 
     def _primary_ascendants_by_pk(self, instance: T) -> dict[Any, T]:
         return {pk: ascendant for pk, (ascendant, _degree) in instance.primary_ascendants().items()}
@@ -242,10 +143,6 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
             playlist_manager._delete_track_rels_and_fill_positions(
                 instance=lost.criteria_playlist, tracks=playlist_manager.track_model.objects.filter(pk__in=dropped_ids)
             )
-
-    def _refresh_ascendants_of_descendants(self, instance):
-        for child in instance.children.all():
-            self._refresh_ascendants_of_instance_and_children(child)
 
     def get_default_ordering(self) -> list[str]:
         return [Fields.NAME_INTERNAL]
@@ -364,19 +261,12 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         playlist rels are already reassigned, the rows themselves are still present. No-op by default.
         """
 
-    def _create_without_ascendant_refresh(self, actor: Any = None, **kwargs) -> T:
-        criteria_type = self._get_criteria_type()
-        instance: T = super().create(type=criteria_type, **kwargs)
-        self._on_created(instance, actor=actor)
-        return instance
-
     @transaction.atomic
     def create(self, actor: Any = None, **kwargs) -> T:
-        additional_primary_parents = kwargs.pop(Fields.ADDITIONAL_PRIMARY_PARENTS, None)
-        secondary_parents = kwargs.pop(Fields.SECONDARY_PARENTS, None)
-        instance = self._create_without_ascendant_refresh(actor=actor, **kwargs)
-        self._set_parent_links(instance, additional_primary_parents, secondary_parents)
-        self._refresh_ascendants_of_instance(instance)
+        criteria_type = self._get_criteria_type()
+        instance: T = super().create(type=criteria_type, **kwargs)
+        self._validate_parents(instance)
+        self._on_created(instance, actor=actor)
         return instance
 
     @transaction.atomic
@@ -384,19 +274,13 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         old_root = instance.root
         old_parent = instance.parent
         old_name = instance.name
-        old_primary_parent_ids = {parent.pk for parent in instance.primary_parents}
         old_ascendants = self._primary_ascendants_by_pk(instance)
 
-        additional_primary_parents = kwargs.pop(Fields.ADDITIONAL_PRIMARY_PARENTS, None)
-        secondary_parents = kwargs.pop(Fields.SECONDARY_PARENTS, None)
         updated_instance: T = super().update_instance(instance, **kwargs)
-        self._set_parent_links(updated_instance, additional_primary_parents, secondary_parents)
-
-        if old_primary_parent_ids != {parent.pk for parent in updated_instance.primary_parents}:
-            self._refresh_ascendants_of_instance_and_children(updated_instance)
-            self._move_tracks_after_primary_parents_changed(updated_instance, old_ascendants)
+        self._validate_parents(updated_instance)
 
         if old_parent != updated_instance.parent:
+            self._move_tracks_after_primary_parents_changed(updated_instance, old_ascendants)
             root_changed = old_root != updated_instance.root
             if root_changed:
                 self.update_children_root(criteria=updated_instance, new_root=updated_instance.root)
@@ -418,10 +302,9 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         """
         Delete criteria and handle tree relationships, as one set-based operation per owner.
 
-        Each deleted criteria is spliced out of the primary graph: every surviving primary child (main or
-        additional) gets the deleted criteria's primary parents in its place, across chains of deleted
-        criteria. A child left without a main parent promotes its first additional primary parent, or becomes a
-        root criteria when it has none. A deleted criteria's tracks move to its nearest surviving ancestor along
+        Each deleted criteria is spliced out of the tree: every surviving child gets the nearest surviving
+        ancestor as its parent, across chains of deleted criteria, or becomes a root criteria when none
+        survives. A deleted criteria's tracks move to its nearest surviving ancestor along
         `parent` (or become genreless), and leave the playlists of the ancestors they no longer reach. The
         number of queries depends on the number of criteria, never on the number of tracks.
 
@@ -442,7 +325,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
             return
         stale = set(stale_by_pk)
 
-        new_parents = self._splice_stale_out(stale, parents_by_pk)
+        new_parents = self._splice_stale_out(stale, parent_by_pk)
         self._write_spliced_tree(stale, parent_by_pk, root_by_pk, new_parents)
 
         playlist_model = self.model._meta.get_field("criteria_playlist").related_model
@@ -486,8 +369,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
 
         # Tracks moved to the target keep only the playlists of the target and its ascendants. Stale playlists
         # go with their criteria, except a stale root's: the transfer below reads it, and a track that keeps a
-        # genre must already be out of it (a stale root can be an additional primary parent of a node that survives
-        # through another branch). A track's own stale group root keeps its rel, which the transfer moves.
+        # genre must already be out of it. A track's own stale group root keeps its rel, which the transfer moves.
         stale_roots = {pk for pk in stale_root_by_stale.values() if pk is not None}
         stales_by_lost: dict[Any, list[Any]] = defaultdict(list)
         for pk in tagged:
@@ -529,26 +411,18 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         self.filter(pk__in=stale).delete()
 
     @staticmethod
-    def _splice_stale_out(stale: set[Any], parents_by_pk: dict[Any, list[Any]]) -> dict[Any, list[Any]]:
-        """New primary parents (main first) of every surviving row that had a deleted primary parent."""
-        replacement: dict[Any, list[Any]] = {}
+    def _splice_stale_out(stale: set[Any], parent_by_pk: dict[Any, Any]) -> dict[Any, Any]:
+        """New parent (nearest surviving ancestor, `None` when none) of every surviving row whose parent is deleted."""
 
-        def surviving_parents_of(pk: Any) -> list[Any]:
-            if pk not in replacement:
-                replacement[pk] = list(dict.fromkeys(expand(parents_by_pk[pk])))
-            return replacement[pk]
-
-        def expand(parent_pks: list[Any]) -> Iterator[Any]:
-            for parent_pk in parent_pks:
-                if parent_pk in stale:
-                    yield from surviving_parents_of(parent_pk)
-                else:
-                    yield parent_pk
+        def surviving_ancestor(pk: Any) -> Any:
+            while pk in stale:
+                pk = parent_by_pk[pk]
+            return pk
 
         return {
-            pk: list(dict.fromkeys(expand(parent_pks)))
-            for pk, parent_pks in parents_by_pk.items()
-            if pk not in stale and not stale.isdisjoint(parent_pks)
+            pk: surviving_ancestor(parent_pk)
+            for pk, parent_pk in parent_by_pk.items()
+            if pk not in stale and parent_pk in stale
         }
 
     def _write_spliced_tree(
@@ -556,16 +430,12 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         stale: set[Any],
         parent_by_pk: dict[Any, Any],
         root_by_pk: dict[Any, Any],
-        new_parents: dict[Any, list[Any]],
+        new_parents: dict[Any, Any],
     ) -> None:
-        """Persist `new_parents`: parent/root columns, additional primary parents, secondary parents and lineage."""
+        """Persist `new_parents`: the parent and root columns."""
         if not new_parents:
             return
-        new_parent_by_pk = {
-            pk: (new_parents[pk][0] if new_parents[pk] else None) if pk in new_parents else parent
-            for pk, parent in parent_by_pk.items()
-            if pk not in stale
-        }
+        new_parent_by_pk = {pk: new_parents.get(pk, parent) for pk, parent in parent_by_pk.items() if pk not in stale}
         new_root_by_pk: dict[Any, Any] = {}
         for start in new_parent_by_pk:
             path, current = [], start
@@ -584,42 +454,11 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
             for pk in new_parent_by_pk
             if new_parent_by_pk[pk] != parent_by_pk[pk] or new_root_by_pk[pk] != root_by_pk[pk]
         }
-        rows = list(self.filter(pk__in=changed | new_parents.keys()))
+        rows = list(self.filter(pk__in=changed))
         now = timezone.now()
         for row in rows:
             row.parent_id, row.root_id, row.updated_on = new_parent_by_pk[row.pk], new_root_by_pk[row.pk], now
-        self.bulk_update(
-            [row for row in rows if row.pk in changed], [Fields.PARENT, Fields.ROOT, Fields.UPDATED_ON], batch_size=500
-        )
-
-        through, child_col, parent_col = self._through_columns(Fields.ADDITIONAL_PRIMARY_PARENTS)
-        child_attname = through._meta.get_field(child_col).attname
-        parent_attname = through._meta.get_field(parent_col).attname
-        through.objects.filter(**{f"{child_col}__in": list(new_parents)}).delete()
-        through.objects.bulk_create(
-            [
-                through(**{child_attname: pk, parent_attname: parent_pk})
-                for pk, parent_pks in new_parents.items()
-                for parent_pk in parent_pks[1:]
-            ],
-            batch_size=1000,
-        )
-
-        secondary_through, secondary_child_col, secondary_parent_col = self._through_columns(Fields.SECONDARY_PARENTS)
-        redundant = [
-            pk
-            for pk, child_pk, parent_pk in secondary_through.objects.filter(
-                **{f"{secondary_child_col}__in": list(new_parents)}
-            ).values_list(
-                "pk",
-                secondary_through._meta.get_field(secondary_child_col).attname,
-                secondary_through._meta.get_field(secondary_parent_col).attname,
-            )
-            if parent_pk in new_parents[child_pk]
-        ]
-        secondary_through.objects.filter(pk__in=redundant).delete()
-
-        self._refresh_ascendants_of_instance_and_children(*(row for row in rows if row.pk in new_parents))
+        self.bulk_update(rows, [Fields.PARENT, Fields.ROOT, Fields.UPDATED_ON], batch_size=500)
 
     def _delete_stale_instances(self, queryset: QuerySet[T], actor: Any = None) -> None:
         """
@@ -643,8 +482,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
     def build_criteria_tree(self, user: Any, *, tree_name: str) -> list[dict]:
         """
         Builds a tree structure of the user's criteria in the given `tree_name`. Nesting follows `parent`; a node whose
-        parent is outside this set is top-level and lists it first in `primary_parents`.
-        Additional primary and secondary parents are exported as refs (wikidata id, else name).
+        parent is outside this set is top-level.
         The structure follows the format:
         {
           "name": "Criteria name",
@@ -658,15 +496,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         """
         model_has_side_field = self._model_has_side_field()
         model_has_wikidata_id_field = self._model_has_wikidata_id_field()
-        ref_by_pk = {
-            criteria.pk: (criteria.wikidata_id if model_has_wikidata_id_field else None) or criteria.name
-            for criteria in self.filter(user=user)
-        }
-        queryset = list(
-            self.filter(user=user, tree_name=tree_name).prefetch_related(
-                Fields.ADDITIONAL_PRIMARY_PARENTS, Fields.SECONDARY_PARENTS
-            )
-        )
+        queryset = list(self.filter(user=user, tree_name=tree_name))
         queryset_pks = {criteria.pk for criteria in queryset}
 
         criteria_by_parent = {}
@@ -689,13 +519,6 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
                 }
                 if model_has_wikidata_id_field:
                     node[InputFields.ID] = criteria.wikidata_id
-                primary_parent_ids = [parent.pk for parent in criteria.additional_primary_parents.all()]
-                if criteria.parent_id and parent_id is None:
-                    primary_parent_ids.insert(0, criteria.parent_id)
-                if primary_parent_ids:
-                    node[InputFields.PRIMARY_PARENTS] = [ref_by_pk[pk] for pk in primary_parent_ids]
-                if secondary_parents := criteria.secondary_parents.all():
-                    node[InputFields.SECONDARY_PARENTS] = [ref_by_pk[parent.pk] for parent in secondary_parents]
                 result.append(node)
 
             return result
@@ -710,8 +533,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         The input follows the format:
         {
           "tree_name": "global",
-          "tree": [{"id": "Q1", "name": "Criteria name", "children": [{"id": "Q2", "name": "Child", "children": []}]}],
-          "cross_tree_secondary_parents": []
+          "tree": [{"id": "Q1", "name": "Criteria name", "children": [{"id": "Q2", "name": "Child", "children": []}]}]
         }
 
         Returns `{"created_count", "updated_count", "deleted_count", "dry_run"}`.
@@ -748,10 +570,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
 
         Each payload's `tree_name` is required: its import only matches and stamps rows of that tree and
         stale-deletes the ones missing from it. Node
-        `primary_parents`/`secondary_parents` are refs (wikidata id, else name) to any of the
-        user's rows, resolved after all rows exist; a top-level node's first primary ref
-        becomes its `parent`. A payload's `cross_tree_secondary_parents` (optional) lists rows of another tree, as
-        `{"id": ref, "secondary_parents": [refs]}`, with their secondary parents in its own, see `_link_cross_tree_secondary_parents`.
+        Node nesting alone defines `parent`; a node carrying parent refs is rejected as an unknown field.
 
         A node whose name is already taken (case-insensitively) by another of the user's
         criteria is imported as `"<name> (<id>)"` with `has_name_conflict=True` instead of
@@ -762,7 +581,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         name and tracks. Importing both trees in one run is what makes a move in either direction safe: the
         trees' stale passes run once, after every move is known.
 
-        The tracks of a matched row whose primary parents changed follow it: they join the playlists of the
+        The tracks of a matched row whose parent changed follow it: they join the playlists of the
         ascendants it gained and leave those it lost.
 
         Returns the counts of each tree by `tree_name`, as `{"created_count", "updated_count", "deleted_count", "dry_run"}`.
@@ -793,70 +612,11 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
                 model_has_manual_edit_fields=self._model_has_manual_edit_fields(),
             )
 
-        for data in trees:
-            if cross_tree_secondary_parents := data.get(TreeImportFields.CROSS_TREE_SECONDARY_PARENTS) or []:
-                self._link_cross_tree_secondary_parents(
-                    user, data[TreeImportFields.TREE_NAME], cross_tree_secondary_parents
-                )
-
         for result in results.values():
             result["dry_run"] = dry_run
         if dry_run:
             transaction.set_rollback(True)
         return results
-
-    def _link_cross_tree_secondary_parents(self, user: Any, tree_name: str, links: list[dict]) -> None:
-        """Replaces, for each row of another tree listed in `links`, its secondary parents in `tree_name` by the listed
-        refs. Its own tree's import cannot set them when it runs first, as these rows may not exist yet. That import
-        replaces all its rows' secondary parents, so this tree's import must follow it. Locked or excluded rows are
-        left untouched, as in their own tree's import. A list rather than a ref-keyed map, as request middleware
-        rewrites nested keys to snake case."""
-
-        def index(queryset) -> tuple[dict[str, T], dict[str, T]]:
-            by_wikidata_id: dict[str, T] = {}
-            by_name: dict[str, T] = {}
-            for criteria in queryset:
-                by_name[criteria.name] = criteria
-                if getattr(criteria, Fields.WIKIDATA_ID, None):
-                    by_wikidata_id[criteria.wikidata_id] = criteria
-            return by_wikidata_id, by_name
-
-        def resolve(by_ref: tuple[dict[str, T], dict[str, T]], ref: str) -> T:
-            by_wikidata_id, by_name = by_ref
-            found = by_wikidata_id.get(ref) or by_name.get(ref)
-            if found is None:
-                raise AppValidationException(
-                    field_name=TreeImportFields.CROSS_TREE_SECONDARY_PARENTS,
-                    message=_("Unknown cross-tree reference: %(ref)s") % {"ref": ref},
-                    field_validation_error_code=FieldValidationErrorCode.REFERENCE_INVALID,
-                )
-            return found
-
-        children_by_ref = index(self.filter(user=user).exclude(tree_name=tree_name))
-        parents_by_ref = index(self.filter(user=user, tree_name=tree_name))
-        field = self.model._meta.get_field(Fields.SECONDARY_PARENTS)
-        child_col, parent_col = field.m2m_field_name(), field.m2m_reverse_field_name()
-        has_manual_edit_fields = self._model_has_manual_edit_fields()
-        for link in links:
-            child = resolve(children_by_ref, link[InputFields.ID])
-            parents = [resolve(parents_by_ref, ref) for ref in link[InputFields.SECONDARY_PARENTS]]
-            if has_manual_edit_fields and (child.is_manually_edited or child.is_excluded):
-                continue
-            field.remote_field.through.objects.filter(
-                **{child_col: child.pk, f"{parent_col}__tree_name": tree_name}
-            ).delete()
-            child.secondary_parents.add(*parents)
-            self._validate_parents(child)
-
-    def _node_parent_refs(self, node: dict, tree_name: str) -> tuple[list[str], list[str]]:
-        primary_refs = node.get(InputFields.PRIMARY_PARENTS) or []
-        if primary_refs and tree_name != CriteriaTreeName.REGIONAL:
-            raise AppValidationException(
-                field_name=TreeImportFields.PRIMARY_PARENTS,
-                message=_("Only a tree allowing multiple primary parents can list primary parents"),
-                field_validation_error_code=FieldValidationErrorCode.DEPENDENCY_MISSING,
-            )
-        return primary_refs, node.get(InputFields.SECONDARY_PARENTS) or []
 
     def _import_tree_without_keys(self, user: Any, tree_data: list, actor: Any, tree_name: str) -> dict[str, Any]:
         """Tag-type criteria (no wikidata_id notion of identity): delete-and-recreate."""
@@ -866,12 +626,9 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         criteria_type = self._get_criteria_type()
         model_has_side_field = self._model_has_side_field()
         new_instances: list[T] = []
-        top_level_instances: list[T] = []
-        pending_parent_refs: list[tuple[T, bool, list[str], list[str]]] = []
 
         def build(nodes, parent: T | None, root: T | None):
             for node in nodes:
-                primary_refs, secondary_refs = self._node_parent_refs(node, tree_name)
                 extra_kwargs = {Fields.SIDE: node.get(InputFields.SIDE)} if model_has_side_field else {}
                 criteria = self.model(
                     user=user,
@@ -888,9 +645,6 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
                 new_instances.append(criteria)
                 if hasattr(criteria, "_validate_side_placement"):
                     criteria._validate_side_placement()
-                if parent is None:
-                    top_level_instances.append(criteria)
-                pending_parent_refs.append((criteria, parent is None, primary_refs, secondary_refs))
                 build(node.get(InputFields.CHILDREN) or [], criteria, root if root is not None else criteria)
 
         build(tree_data, None, None)
@@ -900,7 +654,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
             bulk_create_mti(new_instances, using=self.db)
         except IntegrityError as e:
             self._raise_for_known_constraint(e)
-        self._finish_import(user, new_instances, top_level_instances, pending_parent_refs, actor=actor)
+        self._finish_import(new_instances, actor=actor)
         return {"created_count": len(new_instances), "updated_count": 0, "deleted_count": 0}
 
     def _validate_scene_split(self, tree_data: list[dict]) -> None:
@@ -997,14 +751,16 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
             ).exclude(tree_name=tree_name)
         )
         # Locked descendants are skipped by their tree's imports, so only the old row's delete (which splices them
-        # onto its parents and re-roots them) can repair their parent/root: such a row is left to that path.
-        candidate_pks = [criteria.pk for criteria in movable_candidates]
-        locked_pks = self.filter(user=user, is_manually_edited=True).values("pk")
-        ancestors_of_locked = set(
-            self.lineage_rel_model.objects.filter(
-                ascendant_id__in=candidate_pks, descendant_id__in=locked_pks
-            ).values_list("ascendant_id", flat=True)
-        ) | set(self.filter(root_id__in=candidate_pks, pk__in=locked_pks).values_list(Fields.ROOT, flat=True))
+        # onto its parent and re-roots them) can repair their parent/root: such a row is left to that path.
+        candidate_pks = {criteria.pk for criteria in movable_candidates}
+        parent_by_pk, _root_by_pk, _parents_by_pk = self._load_primary_graph(getattr(user, "pk", None))
+        ancestors_of_locked: set[Any] = set()
+        for locked_pk in self.filter(user=user, is_manually_edited=True).values_list("pk", flat=True):
+            node = parent_by_pk[locked_pk]
+            while node is not None:
+                if node in candidate_pks:
+                    ancestors_of_locked.add(node)
+                node = parent_by_pk[node]
         movable_by_key: dict[str, T] = {
             criteria.wikidata_id: criteria for criteria in movable_candidates if criteria.pk not in ancestors_of_locked
         }
@@ -1062,7 +818,6 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
                     continue
 
                 plan.processed_keys.add(key)
-                primary_refs, secondary_refs = self._node_parent_refs(node, tree_name)
                 is_locked = False
                 if matched_criteria is not None:
                     criteria: T = matched_criteria
@@ -1106,11 +861,6 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
 
                 if hasattr(criteria, "_validate_side_placement"):
                     criteria._validate_side_placement()
-
-                if parent is None:
-                    plan.top_level_instances.append(criteria)
-                if not is_locked:
-                    plan.pending_parent_refs.append((criteria, parent is None, primary_refs, secondary_refs))
 
                 children = node.get(InputFields.CHILDREN) or []
                 if children:
@@ -1236,13 +986,7 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
         except IntegrityError as e:
             self._raise_for_known_constraint(e)
 
-        self._finish_import(
-            user,
-            new_instances,
-            [criteria for plan in plans for criteria in plan.top_level_instances],
-            [pending for plan in plans for pending in plan.pending_parent_refs],
-            actor=actor,
-        )
+        self._finish_import(new_instances, actor=actor)
         self._sync_track_rels_after_import(
             user,
             old_parents_by_pk,
@@ -1327,20 +1071,8 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
             old_ascendants = {ascendant_pk: rows[ascendant_pk] for ascendant_pk in old_ascendant_pks[pk]}
             self._move_tracks_after_primary_parents_changed(rows[pk], old_ascendants)
 
-    def _finish_import(
-        self,
-        user: Any,
-        new_instances: list[T],
-        top_level_instances: list[T],
-        pending_parent_refs: list[tuple[T, bool, list[str], list[str]]],
-        actor: Any,
-    ) -> None:
-        self._link_imported_parent_refs(user, pending_parent_refs)
-
-        self._refresh_ascendants_of_instance_and_children(*top_level_instances)
-
-        # Top-level nodes may have been attached under other rows (possibly new ones) above:
-        # re-sync the in-memory roots and put parents first, as `_on_bulk_created` expects.
+    def _finish_import(self, new_instances: list[T], actor: Any) -> None:
+        # Re-sync the in-memory roots and put parents first, as `_on_bulk_created` expects.
         root_id_by_pk = dict(self.filter(pk__in=[c.pk for c in new_instances]).values_list("pk", "root_id"))
         new_by_pk = {criteria.pk: criteria for criteria in new_instances}
         for criteria in new_instances:
@@ -1355,46 +1087,3 @@ class AbstractCriteriaManager(StandardResourceManager[T]):
 
         new_instances.sort(key=depth)
         self._on_bulk_created(new_instances, actor=actor)
-
-    def _link_imported_parent_refs(self, user: Any, pending: list[tuple[T, bool, list[str], list[str]]]) -> None:
-        """Replaces the additional primary/secondary parents of the imported (unlocked) rows."""
-        if not pending:
-            return
-        pending_pks = [criteria.pk for criteria, *_ in pending]
-        for field_name in (Fields.ADDITIONAL_PRIMARY_PARENTS, Fields.SECONDARY_PARENTS):
-            field = self.model._meta.get_field(field_name)
-            field.remote_field.through.objects.filter(**{f"{field.m2m_field_name()}__in": pending_pks}).delete()
-
-        by_name: dict[str, T] = {}
-        by_wikidata_id: dict[str, T] = {}
-        for criteria in self.filter(user=user):
-            by_name[criteria.name] = criteria
-            if getattr(criteria, Fields.WIKIDATA_ID, None):
-                by_wikidata_id[criteria.wikidata_id] = criteria
-
-        def resolve(ref: str) -> T:
-            found = by_wikidata_id.get(ref) or by_name.get(ref)
-            if found is None:
-                raise AppValidationException(
-                    field_name=TreeImportFields.TREE,
-                    message=_("Unknown parent reference: %(ref)s") % {"ref": ref},
-                    field_validation_error_code=FieldValidationErrorCode.REFERENCE_INVALID,
-                )
-            return found
-
-        for criteria, is_top_level, primary_refs, secondary_refs in pending:
-            if not primary_refs and not secondary_refs:
-                continue
-            primary = [resolve(ref) for ref in primary_refs]
-            if is_top_level and primary:
-                main_parent, *primary = primary
-                main_parent.refresh_from_db(fields=[Fields.ROOT])
-                criteria.parent = main_parent
-                criteria.root = main_parent.root
-                if hasattr(criteria, "_validate_side"):
-                    criteria._validate_side()
-                criteria.save(update_fields=[Fields.PARENT, Fields.ROOT])
-                self.update_children_root(criteria, criteria.root)
-            criteria.additional_primary_parents.add(*primary)
-            criteria.secondary_parents.add(*(resolve(ref) for ref in secondary_refs))
-            self._validate_parents(criteria)

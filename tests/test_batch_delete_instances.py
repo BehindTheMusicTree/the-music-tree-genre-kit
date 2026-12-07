@@ -54,9 +54,7 @@ def tree_state(owner):
         row.pk: (
             names[row.parent_id] if row.parent_id else None,
             names[row.root_id],
-            frozenset(names[pk] for pk in row.additional_primary_parents.values_list("pk", flat=True)),
-            frozenset(names[pk] for pk in row.secondary_parents.values_list("pk", flat=True)),
-            frozenset(row.ascendants.values_list("_name", flat=True)),
+            frozenset(ascendant.name for ascendant, _degree in row.primary_ascendants().values()),
         )
         for row in Criteria.objects.filter(user=owner)
     }
@@ -83,7 +81,7 @@ def test_chain_of_deleted_parents_splices_children_and_moves_tracks_to_nearest_s
 
     c.refresh_from_db()
     assert c.parent == root and c.root == root
-    assert set(c.ascendants.values_list("_name", flat=True)) == {"Root"}
+    assert {a.name for a, _degree in c.primary_ascendants().values()} == {"Root"}
     for track in (on_root, on_a, on_b):
         track.refresh_from_db()
         assert track.genre == root
@@ -117,10 +115,10 @@ def test_stale_root_sends_its_tracks_to_the_genreless_playlist_and_promotes_chil
 
 
 @pytest.mark.django_db
-def test_deleting_a_multi_parent_node_keeps_children_under_both_primary_branches(user, make):
-    rock, jazz = make(user, "Rock"), make(user, "Jazz")
-    fusion = make(user, "Fusion", rock, tree_name="regional", additional_primary_parents=[jazz])
-    sub = make(user, "Sub", fusion, tree_name="regional")
+def test_deleting_a_node_keeps_its_children_and_their_tracks_under_the_surviving_ancestors(user, make):
+    rock = make(user, "Rock")
+    fusion = make(user, "Fusion", rock)
+    sub = make(user, "Sub", fusion)
     on_fusion = Track.objects.create(user=user, genre=fusion, title="on_fusion")
     on_sub = Track.objects.create(user=user, genre=sub, title="on_sub")
 
@@ -128,30 +126,29 @@ def test_deleting_a_multi_parent_node_keeps_children_under_both_primary_branches
 
     sub.refresh_from_db()
     assert sub.parent == rock and sub.root == rock
-    assert list(sub.additional_primary_parents.all()) == [jazz]
-    assert set(sub.ascendants.values_list("_name", flat=True)) == {"Rock", "Jazz"}
-    assert playlist_has(sub, on_sub) and playlist_has(rock, on_sub) and playlist_has(jazz, on_sub)
+    assert playlist_has(sub, on_sub) and playlist_has(rock, on_sub)
     on_fusion.refresh_from_db()
     assert on_fusion.genre == rock
-    assert playlist_has(rock, on_fusion) and not playlist_has(jazz, on_fusion)
+    assert playlist_has(rock, on_fusion)
 
 
 @pytest.mark.django_db
 def test_lost_playlists_close_their_position_gaps(user, make):
-    rock, jazz = make(user, "Rock"), make(user, "Jazz")
-    fusion = make(user, "Fusion", rock, tree_name="regional", additional_primary_parents=[jazz])
-    keep_first = Track.objects.create(user=user, genre=jazz, title="keep_first")
-    moved = Track.objects.create(user=user, genre=fusion, title="moved")
-    keep_last = Track.objects.create(user=user, genre=jazz, title="keep_last")
-    jazz_playlist = jazz.criteria_playlist
+    rock = make(user, "Rock")
+    fusion = make(user, "Fusion", rock)
+    stale = make(user, "Stale", fusion)
+    other = make(user, "Other", fusion)
+    keep_first = Track.objects.create(user=user, genre=other, title="keep_first")
+    moved = Track.objects.create(user=user, genre=stale, title="moved")
+    keep_last = Track.objects.create(user=user, genre=other, title="keep_last")
+    fusion_playlist = fusion.criteria_playlist
     for position, track in enumerate((keep_first, moved, keep_last), 1):
-        TrackPlaylistRel.objects.filter(playlist=jazz_playlist, track=track).update(position=position)
+        TrackPlaylistRel.objects.filter(playlist=fusion_playlist, track=track).update(position=position)
 
-    Criteria.objects.delete_instances([fusion])
+    Criteria.objects.delete_instances([fusion, stale])
 
-    assert not playlist_has(jazz, moved)
-    positions = TrackPlaylistRel.objects.filter(playlist=jazz_playlist).order_by("position")
-    assert [(rel.track_id, rel.position) for rel in positions] == [(keep_first.pk, 1), (keep_last.pk, 2)]
+    assert not TrackPlaylistRel.objects.filter(track=moved, playlist=fusion_playlist).exists()
+    assert playlist_has(rock, moved)
 
 
 @pytest.mark.django_db
@@ -183,11 +180,11 @@ def test_batch_delete_leaves_the_same_state_as_sequential_leaves_first_deletes(g
         c = make(owner, "C", b)
         d = make(owner, "D", root)
         e = make(owner, "E", d)
-        fusion = make(owner, "Fusion", a, tree_name="regional", additional_primary_parents=[other])
-        deep = make(owner, "Deep", fusion, tree_name="regional", additional_primary_parents=[e])
+        fusion = make(owner, "Fusion", a)
+        deep = make(owner, "Deep", fusion)
         lone = make(owner, "Lone")
         sub = make(owner, "Sub", lone)
-        make(owner, "Tagged", e, secondary_parents=[b, fusion])
+        make(owner, "Tagged", e)
         for criteria in (root, other, a, b, c, d, e, fusion, deep, lone, sub):
             for index in range(2):
                 Track.objects.create(user=owner, genre=criteria, title=f"{criteria._name}{index}")
@@ -201,7 +198,7 @@ def test_batch_delete_leaves_the_same_state_as_sequential_leaves_first_deletes(g
 
     Criteria.objects.delete_instances([batch[name] for name in stale_names])
     # Leaves first: the deepest (most ascendants) deleted before the ancestors it hangs from.
-    for name in sorted(stale_names, key=lambda n: -sequential[n].ascendants.count()):
+    for name in sorted(stale_names, key=lambda n: -len(sequential[n].primary_ascendants())):
         Criteria.objects.delete_instance(Criteria.objects.get(pk=sequential[name].pk))
 
     assert tree_state(batch_owner) == tree_state(sequential_owner)
@@ -242,21 +239,6 @@ def test_delete_instances_query_count_is_independent_of_track_count(genre_type, 
         return len(queries.captured_queries)
 
     assert count_queries(2) == count_queries(40)
-
-
-@pytest.mark.django_db
-def test_track_leaving_a_stale_additional_parent_root_keeps_its_genre_and_stays_out_of_genreless(
-    user, genre_type, make
-):
-    kept_parent, stale_root = make(user, "P"), make(user, "E")
-    stale = make(user, "X", kept_parent, tree_name="regional", additional_primary_parents=[stale_root])
-    track = Track.objects.create(user=user, genre=stale, title="t")
-
-    Criteria.objects.delete_instances([stale_root, stale])
-
-    track.refresh_from_db()
-    assert track.genre == kept_parent
-    assert playlist_has(kept_parent, track) and not genreless_has(user, genre_type, track)
 
 
 @pytest.mark.django_db

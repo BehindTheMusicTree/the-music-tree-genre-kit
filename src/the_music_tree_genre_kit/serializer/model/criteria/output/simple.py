@@ -23,8 +23,6 @@ def build_criteria_simple_serializer(
         CriteriaOutputFieldKey.WIKIDATA_ID.value,
         CriteriaOutputFieldKey.SUMMARY.value,
         CriteriaOutputFieldKey.TREE_NAME.value,
-        CriteriaOutputFieldKey.PRIMARY_PARENTS.value,
-        CriteriaOutputFieldKey.SECONDARY_PARENTS.value,
     ]
 
     # `side` and `wikidata_id` are real columns only on the concrete Genre subtype (see
@@ -42,14 +40,10 @@ def build_criteria_simple_serializer(
     class CriteriaSimpleSerializer(EagerLoadingMixin, *bases):
         # Root criteria have no parent.
         parent = minimum_serializer_class(allow_null=True)
-        primary_parents = minimum_serializer_class(many=True, read_only=True)
-        secondary_parents = minimum_serializer_class(many=True, read_only=True)
 
         @classmethod
         def setup_queryset(cls, queryset, prefix=""):
-            queryset = queryset.select_related(f"{prefix}parent").prefetch_related(
-                f"{prefix}additional_primary_parents", f"{prefix}secondary_parents"
-            )
+            queryset = queryset.select_related(f"{prefix}parent")
             # Decided from the queryset, not `criteria_model`: a consumer may hand this serializer a
             # queryset of a concrete subtype (e.g. `Genre`, whose `side` is its own column).
             model = queryset.model

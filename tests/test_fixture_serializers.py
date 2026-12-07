@@ -6,7 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import serializers
 
-from tests.fixture_app.models import Criteria, CriteriaLineageRel, CriteriaPlaylist, Genre, Track, TrackPlaylistRel
+from tests.fixture_app.models import Criteria, CriteriaPlaylist, Genre, Track, TrackPlaylistRel
 from the_music_tree_genre_kit.criteria.CriteriaSide import CriteriaSide
 from the_music_tree_genre_kit.criteria.playlist.bootstrap_criterialess_playlists_for_user import (
     bootstrap_criterialess_playlists_for_user,
@@ -21,15 +21,6 @@ from the_music_tree_genre_kit.serializer.model.criteria.output.side import Crite
 from the_music_tree_genre_kit.serializer.model.criteria.output.simple import build_criteria_simple_serializer
 from the_music_tree_genre_kit.serializer.model.criteria.playlist.output.minimum import (
     build_criteria_playlist_minimum_serializer,
-)
-from the_music_tree_genre_kit.serializer.model.criteria_lineage_rel.detailed import (
-    build_criteria_lineage_rel_detailed_serializer,
-)
-from the_music_tree_genre_kit.serializer.model.criteria_lineage_rel.without_ascendant import (
-    build_criteria_lineage_rel_without_ascendant_serializer,
-)
-from the_music_tree_genre_kit.serializer.model.criteria_lineage_rel.without_descendant import (
-    build_criteria_lineage_rel_without_descendant_serializer,
 )
 
 
@@ -46,13 +37,11 @@ def criteria_tree(db):
     child._name = "child"
     child.save()
 
-    lineage_rel = CriteriaLineageRel.objects.create(user=user, descendant=child, ascendant=root, degree=1)
-
-    return root, child, lineage_rel
+    return root, child
 
 
 def test_criteria_minimum_serializer(criteria_tree):
-    root, _child, _lineage_rel = criteria_tree
+    root, _child = criteria_tree
 
     serializer_class = build_criteria_minimum_serializer(Criteria)
     data = serializer_class(root).data
@@ -62,7 +51,7 @@ def test_criteria_minimum_serializer(criteria_tree):
 
 
 def test_criteria_simple_serializer(criteria_tree):
-    root, child, _lineage_rel = criteria_tree
+    root, child = criteria_tree
 
     serializer_class = build_criteria_simple_serializer(Criteria)
     data = serializer_class(child).data
@@ -74,7 +63,7 @@ def test_criteria_simple_serializer(criteria_tree):
 
 
 def test_criteria_simple_serializer_allows_a_null_parent_for_roots(criteria_tree):
-    root, _child, _lineage_rel = criteria_tree
+    root, _child = criteria_tree
 
     serializer_class = build_criteria_simple_serializer(Criteria)
 
@@ -105,7 +94,7 @@ def test_criteria_simple_serializer_resolves_side_from_genre_mti_subtype(db):
 
 
 def test_criteria_simple_serializer_side_is_none_for_non_genre_criteria(criteria_tree):
-    root, _child, _lineage_rel = criteria_tree
+    root, _child = criteria_tree
 
     serializer_class = build_criteria_simple_serializer(Criteria)
     data = serializer_class(root).data
@@ -115,7 +104,7 @@ def test_criteria_simple_serializer_side_is_none_for_non_genre_criteria(criteria
 
 
 def test_criteria_simple_serializer_summary_defaults_to_none(criteria_tree):
-    root, _child, _lineage_rel = criteria_tree
+    root, _child = criteria_tree
 
     serializer_class = build_criteria_simple_serializer(Criteria)
     data = serializer_class(root).data
@@ -124,7 +113,7 @@ def test_criteria_simple_serializer_summary_defaults_to_none(criteria_tree):
 
 
 def test_criteria_simple_serializer_summary_round_trips_for_non_genre_criteria(criteria_tree):
-    root, _child, _lineage_rel = criteria_tree
+    root, _child = criteria_tree
     root.summary = "A short blurb"
     root.save()
 
@@ -146,39 +135,6 @@ def test_criteria_simple_serializer_summary_round_trips_for_genre(db):
     data = serializer_class(genre.criteria_ptr).data
 
     assert data["summary"] == "A short blurb"
-
-
-def test_criteria_lineage_rel_detailed_serializer(criteria_tree):
-    root, child, lineage_rel = criteria_tree
-
-    serializer_class = build_criteria_lineage_rel_detailed_serializer(CriteriaLineageRel, Criteria)
-    data = serializer_class(lineage_rel).data
-
-    assert data["descendant"]["uuid"] == str(child.uuid)
-    assert data["ascendant"]["uuid"] == str(root.uuid)
-    assert data["degree"] == 1
-
-
-def test_criteria_lineage_rel_without_ascendant_serializer(criteria_tree):
-    _root, child, lineage_rel = criteria_tree
-
-    serializer_class = build_criteria_lineage_rel_without_ascendant_serializer(CriteriaLineageRel, Criteria)
-    data = serializer_class(lineage_rel).data
-
-    assert data["descendant"]["uuid"] == str(child.uuid)
-    assert data["degree"] == 1
-    assert "ascendant" not in data
-
-
-def test_criteria_lineage_rel_without_descendant_serializer(criteria_tree):
-    root, _child, lineage_rel = criteria_tree
-
-    serializer_class = build_criteria_lineage_rel_without_descendant_serializer(CriteriaLineageRel, Criteria)
-    data = serializer_class(lineage_rel).data
-
-    assert data["ascendant"]["uuid"] == str(root.uuid)
-    assert data["degree"] == 1
-    assert "descendant" not in data
 
 
 def test_build_criteria_detailed_tracks_fields(db):
@@ -241,8 +197,6 @@ def _create_genres(user, genre_type, root, start, stop):
         genre = Genre(user=user, type=genre_type, parent=root, side=CriteriaSide.POP)
         genre._name = f"genre {index}"
         genre.save()
-        genre.additional_primary_parents.add(root.criteria_ptr)
-        genre.secondary_parents.add(root.criteria_ptr)
 
 
 def test_criteria_simple_serializer_setup_queryset_keeps_query_count_constant(db):

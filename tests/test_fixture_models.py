@@ -1,7 +1,7 @@
 import pytest
 from django.contrib.auth import get_user_model
 
-from tests.fixture_app.models import Criteria, CriteriaLineageRel
+from tests.fixture_app.models import Criteria
 from the_music_tree_genre_kit.criteria.type.CriteriaType import CriteriaType
 
 
@@ -17,8 +17,6 @@ def test_criteria_tree_via_abstract_base():
     child = Criteria(user=user, type=criteria_type, parent=root)
     child._name = "child"
     child.save()
-
-    CriteriaLineageRel.objects.create(user=user, descendant=child, ascendant=root, degree=1)
 
     assert root.is_root
     assert not child.is_root

@@ -10,51 +10,27 @@ from the_music_tree_api_kit.exception.validation.FieldValidationErrorCode import
 from the_music_tree_api_kit.field.AppCharField import AppCharField
 from the_music_tree_api_kit.field.foreign_key.AppForeignKey import AppForeignKey
 from the_music_tree_api_kit.field.foreign_key.PrivateForeignKey import PrivateForeignKey
-from the_music_tree_api_kit.field.foreign_key.PrivateManyToManyField import PrivateManyToManyField
 from the_music_tree_api_kit.private_unique_resource.PrivateUniqueResource import PrivateUniqueResource
 
 from ..base.constraint_violation import constraint_violated
 from .CriteriaTreeName import CriteriaTreeName
 from .Fields import Fields
-from .lineage_rel.Fields import Fields as CriteriaLineageRelFields
 from .type.CriteriaType import CriteriaType
-
-if TYPE_CHECKING:
-    from .lineage_rel.AbstractCriteriaLineageRel import AbstractCriteriaLineageRel
 
 
 class AbstractCriteria(PrivateUniqueResource):
     """
     Owns the pure tree-structure fields and behavior for criteria (name,
-    parent/root/ascendants, tree constraints/indexes). Non-tree concerns
+    parent/root, tree constraints/indexes). Non-tree concerns
     (uploaded tracks, playlists, etc.) are layered in by concrete subclasses.
-
-    Concrete subclasses must also provide a concrete lineage-rel model (a
-    subclass of AbstractCriteriaLineageRel named "CriteriaLineageRel" in the
-    same app) since `ascendants` below resolves its `through` model by name.
     """
 
     _name = AppCharField(max_length=settings.CRITERIA_NAME_LEN_MAX, db_column=Fields.NAME_PUBLIC)
-    ascendants: QuerySet[AbstractCriteria] = PrivateManyToManyField(
-        "self",
-        through="CriteriaLineageRel",
-        through_fields=(CriteriaLineageRelFields.DESCENDANT, CriteriaLineageRelFields.ASCENDANT),
-        symmetrical=False,
-    )  # type: ignore
     parent: AbstractCriteria | None = PrivateForeignKey(
         "self", on_delete=models.SET_NULL, null=True, related_name=Fields.CHILDREN
     )  # type: ignore
 
-    # `parent` is the main primary parent (drives root, side, the criteria-playlist
-    # tree). Additional primary parents also receive the criteria's tracks; secondary
-    # parents are classification links only.
     tree_name = models.CharField(max_length=16, choices=CriteriaTreeName.choices, default=CriteriaTreeName.GLOBAL)
-    additional_primary_parents: QuerySet[AbstractCriteria] = PrivateManyToManyField(
-        "self", symmetrical=False, blank=True, related_name=Fields.ADDITIONAL_PRIMARY_CHILDREN
-    )  # type: ignore
-    secondary_parents: QuerySet[AbstractCriteria] = PrivateManyToManyField(
-        "self", symmetrical=False, blank=True, related_name=Fields.SECONDARY_CHILDREN
-    )  # type: ignore
 
     root: AbstractCriteria = PrivateForeignKey("self", on_delete=models.DO_NOTHING, related_name=Fields.DESCENDANTS)  # type: ignore
 
@@ -66,46 +42,28 @@ class AbstractCriteria(PrivateUniqueResource):
         abstract = True
 
     if TYPE_CHECKING:
-        ascendants_rels: QuerySet[AbstractCriteriaLineageRel]
         descendants: QuerySet[AbstractCriteria]
-        descendants_rels: QuerySet[AbstractCriteriaLineageRel]
         children: QuerySet[AbstractCriteria]
-        additional_primary_children: QuerySet[AbstractCriteria]
-        secondary_children: QuerySet[AbstractCriteria]
 
     @property
     def name(self) -> str:
         return self._name
 
     @property
-    def allows_multiple_primary_parents(self) -> bool:
-        return self.tree_name == CriteriaTreeName.REGIONAL
-
-    @property
     def is_root(self) -> bool:
         return not self.parent
 
-    @property
-    def primary_parents(self) -> list[AbstractCriteria]:
-        additional = [] if self._state.adding else list(self.additional_primary_parents.all())
-        return [self.parent, *additional] if self.parent else additional
-
     def primary_ascendants(self) -> dict[Any, tuple[AbstractCriteria, int]]:
-        """Every criteria reachable upward through primary parents, keyed by pk, with its minimum degree."""
+        """Every criteria reachable upward through `parent`, keyed by pk, with its degree (1 for the parent)."""
         found: dict[Any, tuple[AbstractCriteria, int]] = {}
-        frontier: list[AbstractCriteria] = [self]
+        node: AbstractCriteria = self
         degree = 0
-        while frontier:
+        while node.parent:
             degree += 1
-            next_frontier = []
-            for node in frontier:
-                for parent in node.primary_parents:
-                    if parent.pk == self.pk:
-                        raise ValueError(f"Cycle detected in criteria primary parents at {self.pk!r}")
-                    if parent.pk not in found:
-                        found[parent.pk] = (parent, degree)
-                        next_frontier.append(parent)
-            frontier = next_frontier
+            node = node.parent
+            if node.pk == self.pk or node.pk in found:
+                raise ValueError(f"Cycle detected in criteria parents at {self.pk!r}")
+            found[node.pk] = (node, degree)
         return found
 
     @property
@@ -169,23 +127,16 @@ class AbstractCriteria(PrivateUniqueResource):
 
     def is_descendant_of(self, other_criteria: AbstractCriteria) -> bool:
         """
-        Whether `other_criteria` is reachable upward through any parent link (main,
-        additional primary or secondary). Compares by pk, not `==`: Django's
-        Model.__eq__ also requires `_meta.concrete_model` to match, which fails across
+        Whether `other_criteria` is reachable upward through `parent`. Compares by pk, not `==`:
+        Django's Model.__eq__ also requires `_meta.concrete_model` to match, which fails across
         MTI subtypes (e.g. a Genre instance vs. base Criteria rows).
         """
         model = type(self)._meta.get_field(Fields.PARENT).related_model
-        visited: set[Any] = set()
-        frontier = {self.pk}
-        while frontier:
-            visited |= frontier
-            parent_ids: set[Any] = set()
-            for parent_id, additional_id, secondary_id in model._default_manager.filter(pk__in=frontier).values_list(
-                Fields.PARENT, Fields.ADDITIONAL_PRIMARY_PARENTS, Fields.SECONDARY_PARENTS
-            ):
-                parent_ids |= {parent_id, additional_id, secondary_id}
-            parent_ids.discard(None)
-            if other_criteria.pk in parent_ids:
+        visited: set[Any] = {self.pk}
+        parent_id = model._default_manager.filter(pk=self.pk).values_list(Fields.PARENT, flat=True).first()
+        while parent_id is not None and parent_id not in visited:
+            if parent_id == other_criteria.pk:
                 return True
-            frontier = parent_ids - visited
+            visited.add(parent_id)
+            parent_id = model._default_manager.filter(pk=parent_id).values_list(Fields.PARENT, flat=True).first()
         return False

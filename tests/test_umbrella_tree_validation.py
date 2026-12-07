@@ -23,24 +23,6 @@ def test_current_umbrella_without_child_is_accepted():
     assert _validate([_umbrella(overview_type="current")])
 
 
-def test_historical_umbrella_through_primary_parents_only_is_accepted():
-    tree = [
-        _umbrella(id="Q1", overview_type="historical"),
-        {"id": "Q2", "name": "Child", "children": [], "primary_parents": ["Q1"]},
-    ]
-
-    assert _validate(tree)
-
-
-def test_historical_umbrella_referenced_from_a_nested_node_is_accepted():
-    tree = [
-        {"id": "Q3", "name": "Root", "children": [{"id": "Q2", "name": "Child", "primary_parents": ["Q1"]}]},
-        _umbrella(id="Q1", overview_type="historical"),
-    ]
-
-    assert _validate(tree)
-
-
 @pytest.mark.parametrize("extra", [{"overview_type": "historical"}, {}])
 def test_umbrella_without_child_is_rejected(extra):
     with pytest.raises(ValidationError):
@@ -61,19 +43,3 @@ def test_schema_accepts_umbrella_without_child_and_declares_overview_type():
 
     assert node["properties"]["overviewType"]["enum"] == ["current", "historical"]
     assert "if" not in node
-
-
-def test_umbrella_referencing_itself_is_rejected():
-    with pytest.raises(ValidationError):
-        _validate([_umbrella(id="Q1", overview_type="historical", primary_parents=["Q1"])])
-
-
-@pytest.mark.parametrize("field", ["secondary_parents"])
-def test_secondary_parents_do_not_make_an_umbrella_valid(field):
-    tree = [
-        _umbrella(id="Q1", overview_type="historical"),
-        {"id": "Q2", "name": "Child", "children": [], field: ["Q1"]},
-    ]
-
-    with pytest.raises(ValidationError):
-        _validate(tree)
