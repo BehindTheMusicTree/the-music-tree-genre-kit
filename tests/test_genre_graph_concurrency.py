@@ -22,6 +22,7 @@ from the_music_tree_genre_kit.genre_graph.models import (
 )
 from the_music_tree_genre_kit.genre_graph.storage import (
     GraphRevisionConflict,
+    current_payload,
     graph_read_snapshot,
     graph_read_transaction,
     graph_write_transaction,
@@ -293,6 +294,9 @@ def test_populated_assignment_migration_preserves_historical_evidence(payload):
     assignment_model = old.get_model("the_music_tree_genre_kit", "GenreGraphAttribution")
     history_model = old.get_model("the_music_tree_genre_kit", "GenreGraphAttributionRevision")
     dataset = dataset_model.objects.create(key="migration", payload=payload)
+    old.get_model("the_music_tree_genre_kit", "GenreGraphRevision").objects.create(
+        dataset=dataset, revision=dataset.revision, payload=payload
+    )
     node = node_model.objects.create(dataset=dataset, identity="LOCAL:dub", is_umbrella=False)
     current = {"decisionId": "current", "source": "fixture", "rationale": "current assignment"}
     historical = {"decisionId": "historical", "source": "fixture", "rationale": "previous assignment"}
@@ -440,6 +444,9 @@ def test_dataset_unique_migration_backfills_dataset_and_fails_on_duplicates(payl
     dataset = old.get_model("the_music_tree_genre_kit", "GenreGraphDataset").objects.create(
         key="migration", payload=payload
     )
+    old.get_model("the_music_tree_genre_kit", "GenreGraphRevision").objects.create(
+        dataset=dataset, revision=dataset.revision, payload=payload
+    )
     nodes = old.get_model("the_music_tree_genre_kit", "GenreGraphNode")
     first = nodes.objects.create(dataset=dataset, identity="LOCAL:dub", is_umbrella=False)
     second = nodes.objects.create(dataset=dataset, identity="LOCAL:reggae", is_umbrella=False)
@@ -475,4 +482,4 @@ def test_deferred_payload_read_stays_on_the_snapshot_during_import(payload):
         future = pool.submit(in_connection, update)
         assert published.wait(timeout=15)
         future.result(timeout=15)
-        assert snapshot.payload == payload
+        assert current_payload(snapshot) == payload
