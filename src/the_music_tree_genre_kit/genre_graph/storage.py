@@ -1,11 +1,12 @@
 """Transactional graph replacement and SQL catalogue selection.
 
-The payload is authoritative. Relational nodes and access rows are its index,
+The current revision's payload is authoritative. Relational nodes and access rows are its index,
 rebuilt in the same transaction; track attributions keep stable node keys.
 """
 
 from collections.abc import Mapping
 from contextlib import contextmanager
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from django.db import connection, transaction
@@ -24,6 +25,8 @@ from .models import (
 )
 from .retirements import remap_retirements
 
+GRAPH_CONTRACT_VERSION = 7
+
 
 class GraphRevisionConflict(GraphValidationError):
     """A concurrent writer changed the graph the caller reviewed."""
@@ -31,9 +34,28 @@ class GraphRevisionConflict(GraphValidationError):
 
 def load_stored_graph(payload: dict, *, key: str) -> GenreGraph:
     """Parse a stored payload; one in an earlier contract needs a re-import, not a retry."""
-    if payload.get("contractVersion") != 7:
-        raise GraphValidationError(f"Stored graph {key} is not in contract 7: re-import required")
+    if payload.get("contractVersion") != GRAPH_CONTRACT_VERSION:
+        raise GraphValidationError(
+            f"Stored graph {key} is not in contract {GRAPH_CONTRACT_VERSION}: re-import required"
+        )
     return GenreGraph(payload)
+
+
+def current_payload(dataset: GenreGraphDataset) -> dict:
+    """The payload of the dataset's current revision, read from its archive row."""
+    try:
+        return GenreGraphRevision.objects.values_list("payload", flat=True).get(
+            dataset_id=dataset.pk, revision=dataset.revision
+        )
+    except GenreGraphRevision.DoesNotExist as error:
+        raise GraphValidationError(f"Graph {dataset.pk} has no archive for its current revision") from error
+
+
+def _metadata(payload: dict) -> dict:
+    return {
+        "contract_version": payload["contractVersion"],
+        "curation_exported_on": datetime.fromisoformat(payload["curationExportedOn"]),
+    }
 
 
 def require_graph_write_context():
@@ -60,12 +82,13 @@ def replace_graph(
         raise GraphValidationError("A nonempty graph dataset key of at most 64 characters is required")
     require_graph_write_context()
     graph = GenreGraph(payload)
+    stored = graph.to_payload()
     previous_revision = expected_revision
     if expected_revision is None:
         # The unique key arbitrates simultaneous first imports. get_or_create
         # handles the losing insert in a savepoint without breaking our transaction.
         dataset, created = GenreGraphDataset.objects.select_for_update().get_or_create(
-            key=key, defaults={"payload": graph.to_payload()}
+            key=key, defaults=_metadata(stored)
         )
         if not created:
             raise GraphRevisionConflict(f"Graph dataset already exists: {key}")
@@ -76,14 +99,15 @@ def replace_graph(
             raise GraphRevisionConflict(f"Graph dataset does not exist: {key}") from error
         if expected_revision != dataset.revision:
             raise GraphRevisionConflict(f"Graph revision changed for {key}; reload before replacing it")
-        if dataset.payload == graph.to_payload():
+        if current_payload(dataset) == stored:
             if retirements:
                 raise GraphValidationError("Unchanged graphs cannot retire identities")
             return dataset
         dataset.revision = uuid4()
         dataset.membership_revision = uuid4()
-        dataset.payload = graph.to_payload()
-        dataset.save(update_fields=["revision", "membership_revision", "payload"])
+        for field, value in _metadata(stored).items():
+            setattr(dataset, field, value)
+        dataset.save(update_fields=["revision", "membership_revision", "contract_version", "curation_exported_on"])
     existing = {node.identity: node for node in dataset.nodes.all()}
     stale = {identity for identity, node in existing.items() if node.is_active} - graph.node_ids
     decisions = {} if retirements is None else retirements
@@ -96,13 +120,14 @@ def replace_graph(
             raise GraphValidationError(f"Retirement target must remain active: {identity}")
         validate_evidence(decision["provenance"])
     GenreGraphRevision.objects.create(
-        dataset=dataset, revision=dataset.revision, payload=dataset.payload, retirements=dict(decisions)
+        dataset=dataset, revision=dataset.revision, payload=stored, retirements=dict(decisions)
     )
     created = [
         GenreGraphNode(
             dataset=dataset,
             identity=identity,
             is_umbrella=graph.node(identity).get("isUmbrella", False),
+            is_overview=graph.node(identity)["isOverview"],
             state=graph.state(identity),
         )
         for identity in sorted(graph.node_ids - existing.keys())
@@ -112,13 +137,15 @@ def replace_graph(
     for identity in graph.node_ids & existing.keys():
         node = existing[identity]
         umbrella = graph.node(identity).get("isUmbrella", False)
+        overview = graph.node(identity)["isOverview"]
         state = graph.state(identity)
-        if (node.is_active, node.is_umbrella, node.state) != (True, umbrella, state):
+        if (node.is_active, node.is_umbrella, node.is_overview, node.state) != (True, umbrella, overview, state):
             node.is_active = True
             node.is_umbrella = umbrella
+            node.is_overview = overview
             node.state = state
             updated.append(node)
-    GenreGraphNode.objects.bulk_update(updated, ["is_active", "is_umbrella", "state"])
+    GenreGraphNode.objects.bulk_update(updated, ["is_active", "is_umbrella", "is_overview", "state"])
     nodes = {node.identity: node for node in dataset.nodes.all()}
     remap_retirements(dataset=dataset, decisions=decisions, nodes=nodes, previous_revision=previous_revision)
     retired_count = dataset.nodes.filter(identity__in=stale).update(is_active=False)
@@ -145,7 +172,7 @@ def merge_graph_nodes(
         raise GraphRevisionConflict(f"Graph dataset does not exist: {key}") from error
     if expected_revision != dataset.revision:
         raise GraphRevisionConflict(f"Graph revision changed for {key}; reload before merging nodes")
-    current = load_stored_graph(dataset.payload, key=key)
+    current = load_stored_graph(current_payload(dataset), key=key)
     merged = current.merged(source, target, provenance)
     if merged is current:
         return dataset
@@ -179,15 +206,13 @@ def graph_read_snapshot():
 
 
 @contextmanager
-def graph_read_transaction(*, key: str, with_payload: bool = False):
+def graph_read_transaction(*, key: str):
     """Read a dataset and its response data in the same snapshot.
 
-    ``payload`` (the whole serialized graph) is deferred unless ``with_payload``;
-    a deferred read re-queries, so it is only snapshot-consistent inside the block.
+    Call ``current_payload(dataset)`` inside the block for a payload consistent with the dataset.
     """
     with graph_read_snapshot():
-        datasets = GenreGraphDataset.objects
-        yield datasets.get(pk=key) if with_payload else datasets.defer("payload").get(pk=key)
+        yield GenreGraphDataset.objects.get(pk=key)
 
 
 @contextmanager

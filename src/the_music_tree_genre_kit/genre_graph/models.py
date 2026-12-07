@@ -15,10 +15,17 @@ class GraphScope(StrEnum):
 
 
 class GenreGraphDataset(models.Model):
+    """A graph's lock row and the metadata read on every request.
+
+    The current payload lives in ``GenreGraphRevision(revision=self.revision)`` (see ``storage.current_payload``):
+    kept here, the multi-megabyte document was detoasted by every read and every locking write.
+    """
+
     key = models.CharField(max_length=64, primary_key=True)
     revision = models.UUIDField(default=uuid4, editable=False)
     membership_revision = models.UUIDField(default=uuid4, editable=False)
-    payload = models.JSONField()
+    contract_version = models.PositiveSmallIntegerField()
+    curation_exported_on = models.DateTimeField()
 
     class Meta:
         app_label = "the_music_tree_genre_kit"
@@ -40,6 +47,7 @@ class GenreGraphNode(models.Model):
     identity = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
     is_umbrella = models.BooleanField()
+    is_overview = models.BooleanField()
     state = models.CharField(max_length=16)
 
     class Meta:

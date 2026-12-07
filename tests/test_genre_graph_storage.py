@@ -2,6 +2,7 @@ import importlib
 import json
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -28,7 +29,9 @@ from the_music_tree_genre_kit.genre_graph.models import (
 )
 from the_music_tree_genre_kit.genre_graph.publication import publish_staged_attributions
 from the_music_tree_genre_kit.genre_graph.storage import (
+    GRAPH_CONTRACT_VERSION,
     GraphRevisionConflict,
+    current_payload,
     effective_attributions,
     graph_read_transaction,
     graph_write_transaction,
@@ -165,7 +168,7 @@ def test_e02_invalid_import_leaves_dataset_and_assignments_usable(dataset, paylo
         replace_graph(key=dataset.key, payload=payload, expected_revision=dataset.revision)
     dataset.refresh_from_db()
     assert list(GenreGraphAccess.objects.values_list("ancestor_id", "descendant_id")) == before
-    assert GenreGraph(dataset.payload).node_ids
+    assert GenreGraph(current_payload(dataset)).node_ids
     assert GenreGraphRevision.objects.count() == 1
 
 
@@ -1285,28 +1288,28 @@ def _dataset_selects(queries):
 
 
 @_SNAPSHOT_DB
-def test_read_transaction_defers_payload_by_default(dataset, payload):
+def test_read_transaction_reads_payload_from_the_revision_archive(dataset, payload):
     with CaptureQueriesContext(connection) as queries, graph_read_transaction(key=dataset.key) as snapshot:
-        assert snapshot.get_deferred_fields() == {"payload"}
         assert snapshot.revision == dataset.revision
+        assert snapshot.contract_version == GRAPH_CONTRACT_VERSION
     selects = _dataset_selects(queries)
     assert selects
     assert all('"payload"' not in sql for sql in selects)
-
-
-@_SNAPSHOT_DB
-def test_read_transaction_deferred_payload_loads_inside_block(dataset, payload):
     with graph_read_transaction(key=dataset.key) as snapshot:
-        assert snapshot.payload == payload
+        assert current_payload(snapshot) == payload
 
 
-@_SNAPSHOT_DB
-def test_read_transaction_with_payload_selects_it_up_front(dataset, payload):
-    with graph_read_transaction(key=dataset.key, with_payload=True) as snapshot:
-        assert snapshot.get_deferred_fields() == set()
-        with CaptureQueriesContext(connection) as queries:
-            assert snapshot.payload == payload
-        assert len(queries) == 0
+def test_dataset_metadata_and_overview_flags_follow_replace_graph(dataset, payload):
+    assert dataset.contract_version == payload["contractVersion"]
+    assert dataset.curation_exported_on == datetime.fromisoformat(payload["curationExportedOn"])
+    flags = dict(GenreGraphNode.objects.filter(dataset=dataset).values_list("identity", "is_overview"))
+    assert flags == {node["id"]: node["isOverview"] for node in payload["nodes"]}
+    changed = deepcopy(payload)
+    changed["curationExportedOn"] = "2030-01-02T03:04:05Z"
+    updated = replace_graph(key=dataset.key, payload=changed, expected_revision=dataset.revision)
+    updated.refresh_from_db()
+    assert updated.curation_exported_on == datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert dict(GenreGraphNode.objects.filter(dataset=updated).values_list("identity", "is_overview")) == flags
 
 
 def test_merge_graph_nodes_retires_the_source_and_moves_attributions(dataset):
@@ -1380,8 +1383,8 @@ def test_restore_after_merge_reactivates_the_source(dataset):
     assert restored.nodes.get(identity=ref("roots")).is_active
 
 
-def test_stale_contract_payload_requires_reimport(dataset):
-    GenreGraphDataset.objects.filter(pk=dataset.key).update(payload={"contractVersion": 4})
+def test_stale_contract_payload_requires_reimport(dataset, monkeypatch):
+    monkeypatch.setattr(storage, "current_payload", lambda _dataset: {"contractVersion": 4})
     with pytest.raises(GraphValidationError, match="re-import required"):
         merge_graph_nodes(key=dataset.key, source="a", target="b", provenance={}, expected_revision=dataset.revision)
 
