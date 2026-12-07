@@ -27,8 +27,6 @@ class CriteriaTreeNodeSerializer(AppInputSerializer):
         max_length=500, required=False, allow_null=True, allow_blank=True, validators=[HTTP_URL_VALIDATOR]
     )
     id = AppCharField(required=False, allow_null=True, validators=[RegexValidator(r"^(Q\d+|LOCAL:[a-z0-9-]+)$")])
-    primary_parents = AppListField(child=AppCharField(allow_blank=False), required=False, default=list)
-    secondary_parents = AppListField(child=AppCharField(allow_blank=False), required=False, default=list)
     is_unaccepted_root = BooleanField(required=False, default=False)
     is_umbrella = BooleanField(required=False, default=False)
     overview_type = ChoiceField(choices=OVERVIEW_TYPES, required=False, allow_null=True)

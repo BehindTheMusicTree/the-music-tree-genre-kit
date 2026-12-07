@@ -1,3 +1,4 @@
+from collections import defaultdict
 from enum import StrEnum
 from typing import Any
 
@@ -29,7 +30,7 @@ def criteria_selection_predicate(
     *,
     criteria_field: str = "genre_id",
 ) -> Q:
-    """Select exact criteria or its primary closure without joining and duplicating tracks.
+    """Select exact criteria or it and its descendants (through `parent`) without joining and duplicating tracks.
 
     Pass a concrete, appropriately scoped criteria queryset. The caller must also scope
     the track or membership queryset to the desired owner and population.
@@ -41,5 +42,15 @@ def criteria_selection_predicate(
     selected = criteria_queryset.filter(pk=criteria_id).values("pk")
     if coverage == CriteriaCoverage.ONLY:
         return Q(**{f"{criteria_field}__in": selected})
-    closure = criteria_queryset.filter(Q(pk__in=selected) | Q(ascendants__pk__in=selected)).values("pk")
+    selected_pks = set(selected.values_list("pk", flat=True))
+    children_by_parent: dict[Any, list[Any]] = defaultdict(list)
+    for pk, parent_id in criteria_queryset.order_by().values_list("pk", "parent_id"):
+        children_by_parent[parent_id].append(pk)
+    closure: set[Any] = set()
+    stack = list(selected_pks)
+    while stack:
+        pk = stack.pop()
+        if pk not in closure:
+            closure.add(pk)
+            stack.extend(children_by_parent[pk])
     return Q(**{f"{criteria_field}__in": closure})

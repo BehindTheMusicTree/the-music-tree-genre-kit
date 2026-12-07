@@ -47,10 +47,6 @@ def playlist_has(criteria, track):
     return TrackPlaylistRel.objects.filter(playlist=criteria.criteria_playlist, track=track).exists()
 
 
-def ascendant_names(criteria):
-    return set(criteria.ascendants.values_list("_name", flat=True))
-
-
 def error_code(callable_):
     with pytest.raises(AppValidationException) as exc_info:
         callable_()
@@ -58,91 +54,64 @@ def error_code(callable_):
 
 
 @pytest.mark.django_db
-def test_track_flows_into_every_primary_branch_but_not_secondary_parents(user, make):
-    rock, jazz, pop = make("Rock"), make("Jazz"), make("Pop")
-    fusion = make(
-        "Fusion",
-        parent=rock,
-        tree_name="regional",
-        additional_primary_parents=[jazz],
-        secondary_parents=[pop],
-    )
+def test_track_flows_into_every_ancestor_playlist(user, make):
+    rock = make("Rock")
+    fusion = make("Fusion", parent=rock)
+    nu = make("Nu", parent=fusion)
 
-    track = Track.objects.create(user=user, genre=fusion)
+    track = Track.objects.create(user=user, genre=nu)
 
-    assert ascendant_names(fusion) == {"Rock", "Jazz"}
-    assert playlist_has(fusion, track) and playlist_has(rock, track) and playlist_has(jazz, track)
-    assert not playlist_has(pop, track)
+    assert set(nu.primary_ascendants()) == {fusion.pk, rock.pk}
+    assert [degree for _ascendant, degree in nu.primary_ascendants().values()] == [1, 2]
+    assert all(playlist_has(criteria, track) for criteria in (nu, fusion, rock))
 
     Track.objects.update_instance(track, genre=rock)
     assert playlist_has(rock, track)
-    assert not playlist_has(jazz, track) and not playlist_has(fusion, track)
+    assert not playlist_has(fusion, track) and not playlist_has(nu, track)
 
 
 @pytest.mark.django_db
-def test_changing_primary_parents_moves_tracks_only_on_lost_paths(user, make):
-    rock, jazz, blues = make("Rock"), make("Jazz"), make("Blues")
-    fusion = make("Fusion", parent=rock, tree_name="regional", additional_primary_parents=[jazz])
+def test_reparenting_moves_tracks_between_ancestor_playlists(user, make):
+    rock, jazz = make("Rock"), make("Jazz")
+    fusion = make("Fusion", parent=rock)
     track = Track.objects.create(user=user, genre=fusion)
 
-    Criteria.objects.update_instance(fusion, additional_primary_parents=[blues])
+    Criteria.objects.update_instance(fusion, parent=jazz)
 
-    assert ascendant_names(fusion) == {"Rock", "Blues"}
-    assert playlist_has(rock, track) and playlist_has(blues, track)
-    assert not playlist_has(jazz, track)
-
-
-@pytest.mark.django_db
-def test_secondary_parent_on_tag_gets_no_ascendant(make, tag_type):
-    mood = make("Mood", criteria_type=tag_type)
-    chill = make("Chill", criteria_type=tag_type)
-    Criteria.objects.update_instance(chill, secondary_parents=[mood])
-
-    assert ascendant_names(chill) == set()
-    assert list(mood.secondary_children.all()) == [chill]
+    assert playlist_has(jazz, track) and playlist_has(fusion, track)
+    assert not playlist_has(rock, track)
+    fusion.refresh_from_db()
+    assert fusion.root_id == jazz.pk
 
 
 @pytest.mark.django_db
 def test_parent_invariants_are_enforced(make, tag_type):
-    rock, jazz = make("Rock"), make("Jazz")
+    rock = make("Rock")
+    fusion = make("Fusion", parent=rock)
     mood = make("Mood", criteria_type=tag_type)
-    fusion = make("Fusion", parent=rock, tree_name="regional")
 
+    assert error_code(lambda: make("Cross", parent=mood)) == FieldValidationErrorCode.REFERENCE_INVALID
     assert (
-        error_code(lambda: make("Plain", parent=rock, additional_primary_parents=[jazz]))
-        == FieldValidationErrorCode.DEPENDENCY_MISSING
-    )
-    assert (
-        error_code(lambda: make("Orphan", tree_name="regional", additional_primary_parents=[jazz]))
-        == FieldValidationErrorCode.DEPENDENCY_MISSING
-    )
-    assert error_code(lambda: make("Strict", parent=fusion)) == FieldValidationErrorCode.DEPENDENCY_MISSING
-    assert error_code(lambda: make("Cross", secondary_parents=[mood])) == FieldValidationErrorCode.REFERENCE_INVALID
-    assert (
-        error_code(lambda: Criteria.objects.update_instance(jazz, secondary_parents=[jazz]))
+        error_code(lambda: Criteria.objects.update_instance(rock, parent=rock))
         == FieldValidationErrorCode.SELF_REFERENCE
     )
+    rock.refresh_from_db()  # the failed update left its in-memory parent behind
     assert (
-        error_code(lambda: Criteria.objects.update_instance(fusion, additional_primary_parents=[rock]))
-        == FieldValidationErrorCode.DUPLICATE
-    )
-    assert (
-        error_code(lambda: Criteria.objects.update_instance(rock, secondary_parents=[fusion]))
+        error_code(lambda: Criteria.objects.update_instance(rock, parent=fusion))
         == FieldValidationErrorCode.ANCESTOR_REFERENCE
     )
 
 
 @pytest.mark.django_db
-def test_deleting_main_parent_promotes_additional_primary_parent(user, make):
-    rock, jazz = make("Rock"), make("Jazz")
-    fusion = make("Fusion", parent=rock, tree_name="regional", additional_primary_parents=[jazz])
+def test_deleting_a_parent_reparents_its_children_to_the_nearest_survivor(make):
+    rock = make("Rock")
+    fusion = make("Fusion", parent=rock)
+    nu = make("Nu", parent=fusion)
 
-    Criteria.objects.delete_instance(rock)
+    Criteria.objects.delete_instance(fusion)
 
-    fusion.refresh_from_db()
-    assert fusion.parent == jazz and fusion.root == jazz
-    assert list(fusion.additional_primary_parents.all()) == []
-    assert ascendant_names(fusion) == {"Jazz"}
+    nu.refresh_from_db()
+    assert nu.parent == rock and nu.root == rock
 
 
 def import_tree(user, tree_name, tree):
@@ -150,46 +119,36 @@ def import_tree(user, tree_name, tree):
 
 
 @pytest.mark.django_db
-def test_import_scopes_by_tree_name_and_round_trips_parent_refs(user, genre_type):
-    single_tree = [
-        {"name": "Rock", "id": "Q11399", "children": [], "secondary_parents": ["Q8341"]},
-        {"name": "Jazz", "id": "Q8341", "children": []},
-    ]
-    multi_tree = [
+def test_import_scopes_by_tree_name_and_round_trips_the_tree(user, genre_type):
+    global_tree = [{"name": "Rock", "id": "Q11399", "children": []}]
+    regional_tree = [
         {
             "name": "Fusion",
             "id": "Q1",
-            "primary_parents": ["Q11399", "Jazz"],
             "children": [{"name": "Nu Fusion", "id": "Q2", "children": []}],
         }
     ]
-    import_tree(user, "global", single_tree)
-    import_tree(user, "regional", multi_tree)
-    import_tree(user, "global", single_tree)
+    import_tree(user, "global", global_tree)
+    import_tree(user, "regional", regional_tree)
+    import_tree(user, "global", global_tree)
 
     fusion = Genre.objects.get(user=user, wikidata_id="Q1")
     nu_fusion = Genre.objects.get(user=user, wikidata_id="Q2")
-    assert fusion.parent.name == "Rock" and nu_fusion.root_id == fusion.parent_id
-    assert ascendant_names(nu_fusion) == {"Fusion", "Rock", "Jazz"}
-    assert {rel.ascendant.name: rel.degree for rel in nu_fusion.ascendants_rels.all()} == {
-        "Fusion": 1,
-        "Rock": 2,
-        "Jazz": 2,
-    }
+    assert fusion.parent is None and nu_fusion.root_id == fusion.pk
+    assert {degree for _ascendant, degree in nu_fusion.primary_ascendants().values()} == {1}
 
-    exported_single = Genre.objects.build_criteria_tree(user, tree_name="global")
-    exported_multi = Genre.objects.build_criteria_tree(user, tree_name="regional")
-    assert [node["secondary_parents"] for node in exported_single if node["name"] == "Rock"] == [["Q8341"]]
-    assert [node["name"] for node in exported_multi] == ["Fusion"]
-    assert exported_multi[0]["primary_parents"] == ["Q11399", "Q8341"]
-    assert [child["name"] for child in exported_multi[0]["children"]] == ["Nu Fusion"]
+    exported_regional = Genre.objects.build_criteria_tree(user, tree_name="regional")
+    assert [node["name"] for node in exported_regional] == ["Fusion"]
+    assert [child["name"] for child in exported_regional[0]["children"]] == ["Nu Fusion"]
 
 
 @pytest.mark.django_db
-def test_import_rejects_unknown_ref_and_primary_parents_in_single_tree(user, genre_type):
-    unknown = [{"name": "Fusion", "id": "Q3", "children": [], "primary_parents": ["Q404"]}]
-    assert error_code(lambda: import_tree(user, "regional", unknown)) == FieldValidationErrorCode.REFERENCE_INVALID
-    assert error_code(lambda: import_tree(user, "global", unknown)) == FieldValidationErrorCode.DEPENDENCY_MISSING
+@pytest.mark.parametrize("field", ["primary_parents", "secondary_parents"])
+def test_import_rejects_the_removed_parent_refs(user, genre_type, field):
+    tree = [{"name": "Fusion", "id": "Q3", "children": [], field: ["Q404"]}]
+    serializer = CriteriaTreeImportSerializer(data={"tree_name": "regional", "tree": tree})
+    assert not serializer.is_valid()
+    assert serializer.errors[field]["code"] == "unknown"
 
 
 @pytest.mark.django_db
@@ -197,7 +156,7 @@ def test_import_flags_name_conflict_instead_of_failing(user, make, tag_type):
     make("Arabesque", criteria_type=tag_type)
     import_tree(user, "global", [{"name": "Pub rock", "id": "Q1431327", "children": []}])
     regional = [
-        {"name": "pub rock", "id": "Q16250593", "children": [], "primary_parents": ["Q1431327"]},
+        {"name": "pub rock", "id": "Q16250593", "children": []},
         {"name": "arabesque", "id": "Q623824", "children": []},
     ]
     import_tree(user, "regional", regional)
@@ -410,7 +369,6 @@ def test_import_adopts_genre_moved_from_the_other_tree(user, genre_type):
         {
             "name": "Heavy metal",
             "id": "Q38848",
-            "primary_parents": ["Q1"],
             "children": [{"name": "Regional metal", "id": "Q2", "children": []}],
         },
         {"name": "Folk", "id": "Q3", "children": []},
@@ -444,162 +402,7 @@ def test_import_adopts_genre_moved_from_the_other_tree(user, genre_type):
         ("global", "Folk (Q3)"),
     }
 
-    import_tree(
-        user, "regional", [{"name": "Regional metal", "id": "Q2", "primary_parents": ["Q38848"], "children": []}]
-    )
+    import_tree(user, "regional", [{"name": "Regional metal", "id": "Q2", "children": []}])
     assert Genre.objects.get(user=user, wikidata_id="Q38848").pk == moved.pk
     regional_metal = Genre.objects.get(user=user, wikidata_id="Q2")
-    assert (regional_metal.tree_name, regional_metal.parent.pk) == ("regional", moved.pk)
-
-
-@pytest.mark.django_db
-def test_import_leaves_genre_with_locked_descendant_in_the_other_tree(user, genre_type, tag_type):
-    import_tree(user, "global", [{"name": "Metal", "id": "Q1", "children": []}])
-    regional = [
-        {
-            "name": "Heavy metal",
-            "id": "Q38848",
-            "children": [
-                {
-                    "name": "Regional metal",
-                    "id": "Q2",
-                    "children": [{"name": "Local metal", "id": "Q4", "children": []}],
-                }
-            ],
-        }
-    ]
-    import_tree(user, "regional", regional)
-    old = Genre.objects.get(user=user, wikidata_id="Q38848")
-    Genre.objects.filter(user=user, wikidata_id="Q4").update(is_manually_edited=True)
-
-    import_tree(
-        user,
-        "global",
-        [{"name": "Metal", "id": "Q1", "children": [{"name": "Heavy metal", "id": "Q38848", "children": []}]}],
-    )
-    assert set(Genre.objects.filter(user=user, wikidata_id="Q38848").values_list("tree_name", "_name")) == {
-        ("regional", "Heavy metal"),
-        ("global", "Heavy metal (Q38848)"),
-    }
-
-    bootstrap_criterialess_playlists_for_user(user=user, criteria_playlist_model=CriteriaPlaylist)
-    import_tree(user, "regional", [{"name": "Regional metal", "id": "Q2", "children": []}])
-    regional_metal = Genre.objects.get(user=user, wikidata_id="Q2")
-    local_metal = Genre.objects.get(user=user, wikidata_id="Q4")
-    assert not Genre.objects.filter(pk=old.pk).exists()
-    assert (local_metal.parent_id, local_metal.root_id) == (regional_metal.pk, regional_metal.pk)
-
-
-def import_with_cross_tree_links(user, tree_name, tree, links):
-    Genre.objects.import_criteria_tree(
-        user, {"tree_name": tree_name, "tree": tree, "cross_tree_secondary_parents": links}
-    )
-
-
-def secondary_parent_keys(wikidata_id, user):
-    genre = Genre.objects.get(user=user, wikidata_id=wikidata_id, tree_name="global")
-    return set(genre.secondary_parents.values_list("genre__wikidata_id", flat=True))
-
-
-@pytest.mark.django_db
-def test_regional_import_links_global_rows_to_regional_secondary_parents(user, genre_type):
-    global_tree = [
-        {"name": "Reggae", "id": "Q9794", "children": [], "secondary_parents": ["Q8341"]},
-        {"name": "Jazz", "id": "Q8341", "children": []},
-    ]
-    regional = [
-        {"name": "Music of Jamaica", "id": "Q1", "children": []},
-        {"name": "Caribbean", "id": "Q2", "children": []},
-    ]
-    import_tree(user, "global", global_tree)
-    import_with_cross_tree_links(user, "regional", regional, [{"id": "Q9794", "secondary_parents": ["Q1", "Q2"]}])
-    assert secondary_parent_keys("Q9794", user) == {"Q8341", "Q1", "Q2"}
-
-    import_with_cross_tree_links(user, "regional", regional, [{"id": "Q9794", "secondary_parents": ["Q2"]}])
-    assert secondary_parent_keys("Q9794", user) == {"Q8341", "Q2"}
-
-    import_tree(user, "regional", regional)
-    assert secondary_parent_keys("Q9794", user) == {"Q8341", "Q2"}
-
-
-@pytest.mark.django_db
-def test_cross_tree_links_skip_locked_rows(user, genre_type):
-    import_tree(user, "global", [{"name": "Reggae", "id": "Q9794", "children": []}])
-    Genre.objects.filter(user=user, wikidata_id="Q9794").update(is_manually_edited=True)
-    import_with_cross_tree_links(
-        user,
-        "regional",
-        [{"name": "Music of Jamaica", "id": "Q1", "children": []}],
-        [{"id": "Q9794", "secondary_parents": ["Q1"]}],
-    )
-    assert secondary_parent_keys("Q9794", user) == set()
-
-
-@pytest.mark.django_db
-def test_cross_tree_links_reject_unknown_or_same_tree_refs(user, genre_type):
-    import_tree(user, "global", [{"name": "Reggae", "id": "Q9794", "children": []}])
-    regional = [{"name": "Music of Jamaica", "id": "Q1", "children": []}]
-    for links in (
-        [{"id": "Q404", "secondary_parents": ["Q1"]}],
-        [{"id": "Q9794", "secondary_parents": ["Q404"]}],
-        [{"id": "Q1", "secondary_parents": ["Q1"]}],
-        [{"id": "Q9794", "secondary_parents": ["Q9794"]}],
-    ):
-        assert (
-            error_code(lambda links=links: import_with_cross_tree_links(user, "regional", regional, links))
-            == FieldValidationErrorCode.REFERENCE_INVALID
-        )
-
-
-def test_tree_import_serializer_validates_cross_tree_links():
-    tree = [{"name": "Music of Jamaica", "id": "Q1", "children": []}]
-    links = [{"id": "Q9794", "secondary_parents": ["Q1"]}]
-    valid = CriteriaTreeImportSerializer(
-        data={"tree_name": "regional", "tree": tree, "cross_tree_secondary_parents": links}
-    )
-    assert valid.is_valid(), valid.errors
-    assert [dict(link) for link in valid.validated_data["cross_tree_secondary_parents"]] == links
-    for invalid_links in ({"Q9794": ["Q1"]}, [{"id": "Q9794", "secondary_parents": []}]):
-        serializer = CriteriaTreeImportSerializer(
-            data={"tree_name": "regional", "tree": tree, "cross_tree_secondary_parents": invalid_links}
-        )
-        assert not serializer.is_valid()
-
-
-@pytest.mark.django_db
-def test_cross_tree_links_reject_a_descendant_and_roll_back_on_dry_run(user, genre_type):
-    import_tree(user, "global", [{"name": "Reggae", "id": "Q9794", "children": []}])
-    regional = [{"name": "Jamaican reggae", "id": "Q1", "children": [], "primary_parents": ["Q9794"]}]
-    assert (
-        error_code(
-            lambda: import_with_cross_tree_links(
-                user, "regional", regional, [{"id": "Q9794", "secondary_parents": ["Q1"]}]
-            )
-        )
-        == FieldValidationErrorCode.ANCESTOR_REFERENCE
-    )
-
-    Genre.objects.import_criteria_tree(
-        user,
-        {
-            "tree_name": "regional",
-            "tree": [{"name": "Music of Jamaica", "id": "Q2", "children": []}],
-            "cross_tree_secondary_parents": [{"id": "Q9794", "secondary_parents": ["Q2"]}],
-        },
-        dry_run=True,
-    )
-    assert secondary_parent_keys("Q9794", user) == set()
-
-
-@pytest.mark.django_db
-def test_global_reimport_clears_cross_tree_links(user, genre_type):
-    global_tree = [{"name": "Reggae", "id": "Q9794", "children": []}]
-    import_tree(user, "global", global_tree)
-    import_with_cross_tree_links(
-        user,
-        "regional",
-        [{"name": "Music of Jamaica", "id": "Q1", "children": []}],
-        [{"id": "Q9794", "secondary_parents": ["Q1"]}],
-    )
-    import_tree(user, "global", global_tree)
-    assert secondary_parent_keys("Q9794", user) == set()
+    assert (regional_metal.tree_name, regional_metal.parent) == ("regional", None)

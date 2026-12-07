@@ -55,10 +55,8 @@ requiring a shared concrete model.
 
 ### `AbstractCriteria` — the tree
 
-`criteria/AbstractCriteria.py` owns pure tree structure: `name`, `parent`/`root`/`ascendants`
-(self-referential, `ascendants` is M2M through a required concrete `CriteriaLineageRel` model —
-consumers must define one named exactly `CriteriaLineageRel` in their app, since the `through`
-model is resolved by name), and `side` (`core`/`pop`, meaningful only for a root's direct
+`criteria/AbstractCriteria.py` owns pure tree structure: `name`, `parent`/`root`
+(self-referential; the ancestor chain is walked through `parent`, there is no lineage table), and `side` (`core`/`pop`, meaningful only for a root's direct
 child — see `CriteriaSide.py`). Non-tree concerns (uploaded tracks, playlists) are layered in
 by concrete subclasses in `hear`/`grow`, not here.
 

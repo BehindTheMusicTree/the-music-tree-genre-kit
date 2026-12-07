@@ -18,7 +18,6 @@ from tests.fixture_app.manager import (
 from the_music_tree_genre_kit.criteria.AbstractCriteria import AbstractCriteria
 from the_music_tree_genre_kit.criteria.children.genre.AbstractGenreCriteria import AbstractGenreCriteria
 from the_music_tree_genre_kit.criteria.Fields import Fields as CriteriaFields
-from the_music_tree_genre_kit.criteria.lineage_rel.AbstractCriteriaLineageRel import AbstractCriteriaLineageRel
 from the_music_tree_genre_kit.criteria.playlist.AbstractCriteriaPlaylist import AbstractCriteriaPlaylist
 from the_music_tree_genre_kit.criteria.track_playlist_rel.TrackPlaylistRel import TrackPlaylistRel
 from the_music_tree_genre_kit.manual_playlist.AbstractManualPlaylist import AbstractManualPlaylist
@@ -44,17 +43,6 @@ class Criteria(AbstractCriteria):
             ),
             models.UniqueConstraint(Lower(CriteriaFields.NAME_INTERNAL), "user", name="unique_name_per_user"),
         ]
-
-
-class CriteriaLineageRel(AbstractCriteriaLineageRel):
-    descendant = models.ForeignKey(Criteria, on_delete=models.CASCADE, related_name=CriteriaFields.ASCENDANTS_RELS)
-    ascendant = models.ForeignKey(Criteria, on_delete=models.CASCADE, related_name=CriteriaFields.DESCENDANTS_RELS)
-
-    class Meta:
-        app_label = "fixture_app"
-
-
-CriteriaManager.lineage_rel_model = CriteriaLineageRel
 
 
 class Genre(AbstractGenreCriteria, Criteria):  # type: ignore[django-manager-missing]
