@@ -16,7 +16,6 @@ htmlcov/
 
 # Local scratch (PR descriptions, etc.)
 .local/
-.github/pr-descriptions/
 
 # graphify knowledge graph output
 graphify-out/
