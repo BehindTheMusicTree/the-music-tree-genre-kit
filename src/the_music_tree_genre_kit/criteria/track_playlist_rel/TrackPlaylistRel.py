@@ -34,7 +34,8 @@ class TrackPlaylistRel(AbstractTrackPlaylistRel):
             # Serves `ORDER BY position NULLS LAST, id` per playlist (btree ASC is NULLS LAST), so a tracks page walks
             # the index and stops at its LIMIT instead of sorting every member.
             models.Index(fields=[Fields.PLAYLIST, "position", "id"], name="tpr_playlist_position_idx"),
-            models.Index(fields=[Fields.PLAYLIST, "genre", "position", "id"], name="tpr_playlist_genre_pos_idx"),
+            # Serves a genre-filtered page of a playlist ordered by track id (membership order, no play order).
+            models.Index(fields=[Fields.PLAYLIST, "genre", Fields.TRACK_INTERNAL], name="tpr_playlist_genre_track_idx"),
         ]
         constraints = [
             models.UniqueConstraint(fields=[Fields.PLAYLIST, Fields.TRACK_INTERNAL], name="uniq_track_playlist_rel"),
