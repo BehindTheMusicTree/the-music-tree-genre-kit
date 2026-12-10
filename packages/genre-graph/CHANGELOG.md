@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.10.0...graph-v0.11.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **genre-graph:** derive overview umbrella from members only ([#396](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/396))
+
+### Features
+
+* **genre-graph:** derive overview umbrella from members only ([#396](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/396)) ([99bd2f0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/99bd2f083457f915c616e2f24f432ed91b543484))
+
 ## [0.10.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/graph-v0.9.0...graph-v0.10.0) (2026-12-06)
 
 
