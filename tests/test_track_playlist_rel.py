@@ -12,6 +12,10 @@ from the_music_tree_genre_kit.criteria.playlist.bootstrap_criterialess_playlists
 from the_music_tree_genre_kit.criteria.track_playlist_rel.tracks_count_annotation import tracks_count_annotation
 from the_music_tree_genre_kit.criteria.type.CriteriaType import CriteriaType
 from the_music_tree_genre_kit.criteria.type.CriteriaTypePks import CriteriaTypePks
+from the_music_tree_genre_kit.view.viewset.playlist.PlaylistTracksActionMixin import (
+    PLAY_ORDERING,
+    TRACK_ID_ORDERING,
+)
 
 APP = "the_music_tree_genre_kit"
 
@@ -172,3 +176,98 @@ def test_genre_is_nullable_and_stored_on_rel(user, playlist):
     rel.genre = playlist.criteria
     rel.save()
     assert TrackPlaylistRel.objects.filter(playlist=playlist, genre=playlist.criteria).count() == 1
+
+
+@pytest.fixture
+def mixed_order_tracks(user, playlist):
+    """Tracks in membership order (track pk, a random UUID, so sorted here); play order is tracks[2], tracks[0], tracks[1]."""
+    tracks = sorted((Track.objects.create(user=user) for _ in range(3)), key=lambda track: track.pk)
+    for track in tracks:
+        TrackPlaylistRel.objects.create(user=user, playlist=playlist, track=track)
+    for track, position in zip(tracks, (2, None, 1), strict=True):
+        TrackPlaylistRel.objects.filter(playlist=playlist, track=track).update(position=position)
+    return tracks
+
+
+@pytest.fixture
+def membership_ordering(monkeypatch):
+    monkeypatch.setattr(
+        CriteriaPlaylistViewSet,
+        "get_track_playlist_rel_ordering",
+        lambda self, playlist: TRACK_ID_ORDERING,
+    )
+
+
+def _listed_tracks(response):
+    return [rel["track"] for rel in response.data["results"]]
+
+
+@pytest.mark.django_db
+def test_tracks_action_defaults_to_play_order(user, playlist, mixed_order_tracks):
+    response = _get_tracks(user, playlist)
+    assert _listed_tracks(response) == [str(mixed_order_tracks[i].uuid) for i in (2, 0, 1)]
+
+
+@pytest.mark.django_db
+def test_tracks_action_membership_ordering_lists_by_track_id(user, playlist, mixed_order_tracks, membership_ordering):
+    response = _get_tracks(user, playlist)
+    assert _listed_tracks(response) == [str(track.uuid) for track in mixed_order_tracks]
+    assert [rel["position"] for rel in response.data["results"]] == [2, None, 1]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("ordering", "param", "anchor", "expected"),
+    [
+        (PLAY_ORDERING, "from", 0, [0, 1]),
+        (PLAY_ORDERING, "from", 2, [2, 0, 1]),
+        (PLAY_ORDERING, "after", 2, [0, 1]),
+        (PLAY_ORDERING, "after", 0, [1]),
+        (PLAY_ORDERING, "after", 1, []),
+        (TRACK_ID_ORDERING, "from", 1, [1, 2]),
+        (TRACK_ID_ORDERING, "after", 1, [2]),
+        (TRACK_ID_ORDERING, "after", 2, []),
+    ],
+)
+def test_tracks_action_from_and_after_follow_ordering(
+    user, playlist, mixed_order_tracks, monkeypatch, ordering, param, anchor, expected
+):
+    monkeypatch.setattr(CriteriaPlaylistViewSet, "get_track_playlist_rel_ordering", lambda self, playlist: ordering)
+    response = _get_tracks(user, playlist, **{param: str(mixed_order_tracks[anchor].uuid)})
+    assert response.status_code == 200
+    assert _listed_tracks(response) == [str(mixed_order_tracks[i].uuid) for i in expected]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("ordering", "expected"),
+    [(PLAY_ORDERING, [2, 0, 1]), (TRACK_ID_ORDERING, [0, 1, 2])],
+)
+def test_tracks_action_after_walk_returns_each_member_once(
+    user, playlist, mixed_order_tracks, monkeypatch, ordering, expected
+):
+    monkeypatch.setattr(CriteriaPlaylistViewSet, "get_track_playlist_rel_ordering", lambda self, playlist: ordering)
+    walked, params = [], {"page_size": 1}
+    while results := _listed_tracks(_get_tracks(user, playlist, **params)):
+        walked.extend(results)
+        params = {"page_size": 1, "after": results[-1]}
+    assert walked == [str(mixed_order_tracks[i].uuid) for i in expected]
+
+
+@pytest.mark.django_db
+def test_tracks_action_after_absent_track_is_404(user, playlist, mixed_order_tracks):
+    outsider = Track.objects.create(user=user)
+    assert _get_tracks(user, playlist, after=str(outsider.uuid)).status_code == 404
+
+
+@pytest.mark.django_db
+def test_tracks_action_after_malformed_uuid_is_400(user, playlist, mixed_order_tracks):
+    assert _get_tracks(user, playlist, after="not-a-uuid").status_code == 400
+
+
+@pytest.mark.django_db
+def test_tracks_action_from_and_after_cannot_be_combined(user, playlist, mixed_order_tracks):
+    response = _get_tracks(
+        user, playlist, **{"from": str(mixed_order_tracks[0].uuid), "after": str(mixed_order_tracks[1].uuid)}
+    )
+    assert response.status_code == 400
