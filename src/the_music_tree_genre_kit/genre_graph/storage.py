@@ -25,7 +25,7 @@ from .models import (
 )
 from .retirements import remap_retirements
 
-GRAPH_CONTRACT_VERSION = 7
+GRAPH_CONTRACT_VERSION = 8
 
 
 class GraphRevisionConflict(GraphValidationError):

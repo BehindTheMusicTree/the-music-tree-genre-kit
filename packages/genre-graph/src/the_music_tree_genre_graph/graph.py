@@ -26,6 +26,26 @@ def load_genre_graph_schema() -> dict:
     return json.loads(resource.read_text(encoding="utf-8"))
 
 
+def umbrella_overviews(payload: Mapping[str, Any]) -> frozenset[str]:
+    """Overview ids with at least one member: any classification child, genre or overview."""
+    overviews = {node["id"] for node in payload["nodes"] if node["isOverview"]}
+    return frozenset(
+        relation["parentId"]
+        for relation in payload["relations"]
+        if relation["type"] == "classification" and relation["parentId"] in overviews
+    )
+
+
+def with_derived_umbrellas(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """A deep copy whose overview nodes carry ``isUmbrella`` from ``umbrella_overviews``; genre nodes untouched."""
+    derived: dict[str, Any] = deepcopy(dict(payload))
+    umbrellas = umbrella_overviews(derived)
+    for node in derived["nodes"]:
+        if node["isOverview"]:
+            node["isUmbrella"] = node["id"] in umbrellas
+    return derived
+
+
 RELATION_TYPES = ("classification", "derivation", "influence", "succession")
 QUERY_RELATIONS = (
     "classification",
@@ -289,9 +309,10 @@ class GenreGraph:
 
     def _validate_umbrellas(self) -> None:
         """An overview's flag is derived; a genre's is curated but needs a classification child."""
+        umbrellas = umbrella_overviews(self._payload)
         for node, data in self._nodes.items():
             if data["isOverview"]:
-                expected = data["overviewType"] == "current" or bool(self.children(node, "membership"))
+                expected = node in umbrellas
                 if data["isUmbrella"] != expected:
                     raise GraphValidationError(f"Contradictory isUmbrella on {node}: expected {expected}")
             elif data.get("isUmbrella", False) and not self.children(node, "classification"):
@@ -478,16 +499,14 @@ class GenreGraph:
                     del node["displayParentId"]
                 else:
                     node["displayParentId"] = target
-            if node["id"] == target and node["isOverview"]:
-                # Any classification under an overview is a membership edge, as in _validate_umbrellas.
-                has_members = any(r["type"] == "classification" and r["parentId"] == target for r in relations)
-                node["isUmbrella"] = node["overviewType"] == "current" or has_members
             nodes.append(node)
         roots = [root for root in payload["globalRoots"] if root["nodeId"] != source]
         if source in self._roots:
             if all(root["nodeId"] != target for root in roots):
                 roots.append({"nodeId": target, "provenance": dict(provenance)})
-        merged = GenreGraph({**payload, "nodes": nodes, "relations": relations, "globalRoots": roots})
+        merged = GenreGraph(
+            with_derived_umbrellas({**payload, "nodes": nodes, "relations": relations, "globalRoots": roots})
+        )
         changed = sorted(node for node in merged.node_ids if node != source and merged.state(node) != self.state(node))
         if changed:
             raise GraphValidationError(
