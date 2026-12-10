@@ -57,7 +57,8 @@ def _without_revision_guard(schema_editor, update):
 
 
 def _rewrite(model, alias, convert):
-    for row in model.objects.using(alias).only("pk", "payload").iterator():
+    # Payloads weigh several MB each: fetch one at a time instead of the default 2000-row chunks.
+    for row in model.objects.using(alias).only("pk", "payload").iterator(chunk_size=1):
         if (converted := convert(row.payload)) is not None:
             model.objects.using(alias).filter(pk=row.pk).update(payload=converted)
 

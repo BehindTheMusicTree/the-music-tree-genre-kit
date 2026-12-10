@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from the_music_tree_genre_graph import GenreGraph
 
@@ -74,6 +74,12 @@ def migrate(target):
     return MigrationExecutor(connection).loader.project_state(target).apps
 
 
+def assert_revisions_immutable(revisions):
+    """The rewrite lifts the immutability trigger: it must be back afterwards."""
+    with pytest.raises(DatabaseError, match="immutable"), transaction.atomic():
+        revisions.objects.update(payload={})
+
+
 def test_conversions_drop_overview_type_and_derive_umbrellas():
     migration = importlib.import_module("the_music_tree_genre_kit.migrations.0032_graph_contract_8")
     assert migration.to_v8(V7) == V8
@@ -97,6 +103,8 @@ def test_contract_8_migration_converts_stored_graphs():
             curation_exported_on=datetime(2026, 11, 14, tzinfo=UTC),
         )
         old.get_model(APP, "GenreGraphRevision").objects.create(dataset=dataset, revision=revision, payload=V7)
+        archived = uuid4()  # an older revision no dataset points to, still restorable
+        old.get_model(APP, "GenreGraphRevision").objects.create(dataset=dataset, revision=archived, payload=V7)
         nodes = old.get_model(APP, "GenreGraphNode")
         for node in V7["nodes"]:
             nodes.objects.create(
@@ -108,13 +116,19 @@ def test_contract_8_migration_converts_stored_graphs():
             )
 
         new = migrate(AFTER)
-        assert new.get_model(APP, "GenreGraphRevision").objects.get(revision=revision).payload == V8
+        revisions = new.get_model(APP, "GenreGraphRevision")
+        assert revisions.objects.get(revision=revision).payload == V8
+        assert revisions.objects.get(revision=archived).payload == V8
+        assert_revisions_immutable(revisions)
         assert new.get_model(APP, "GenreGraphDataset").objects.get(pk="contract").contract_version == 8
         flags = dict(new.get_model(APP, "GenreGraphNode").objects.values_list("identity", "is_umbrella"))
         assert flags == {"LOCAL:russia": False, "LOCAL:region": True, "LOCAL:old": True, "LOCAL:dub": False}
 
         old = migrate(BEFORE)
-        assert old.get_model(APP, "GenreGraphRevision").objects.get(revision=revision).payload == restored(V8)
+        revisions = old.get_model(APP, "GenreGraphRevision")
+        assert revisions.objects.get(revision=revision).payload == restored(V8)
+        assert revisions.objects.get(revision=archived).payload == restored(V8)
+        assert_revisions_immutable(revisions)
         assert old.get_model(APP, "GenreGraphDataset").objects.get(pk="contract").contract_version == 7
         flags = dict(old.get_model(APP, "GenreGraphNode").objects.values_list("identity", "is_umbrella"))
         assert flags == {"LOCAL:russia": False, "LOCAL:region": True, "LOCAL:old": True, "LOCAL:dub": False}

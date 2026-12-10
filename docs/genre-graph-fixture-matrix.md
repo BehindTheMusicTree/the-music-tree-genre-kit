@@ -35,10 +35,10 @@ Contract 8 mapping: `overviewType` and `overviewProvenance` were removed. An ove
 | M14 | Locally concentrated global style; widely distributed non-global expression | Popularity/geographic reach alone does not change curated status |
 | M15 | French dub as regional grouping without an autonomous-subgenre assertion | Regional scoped access works without manufacturing a new stylistic claim |
 | M16 | Roots concept anchored in Jamaica, plus a distinct Jamaican roots expression | Anchoring does not duplicate the global concept; narrower expression has distinct scope; no global-song leakage or double counts |
-| R01 | Overview with no children, with/without a direct song | Valid export, non-umbrella (no member); direct song flagged when present |
+| R01 | Overview with no children, with/without a direct song | Valid export, non-umbrella (no member); a direct song is a plain attribution, not flagged |
 | R02 | Overview with no children, including Ancient Rome fixture | Non-umbrella; matching/direct attribution allowed without automatic refinement flag |
 | R03 | Overview with one child, parameterized over all four child types and main/additional parent | Umbrella regardless of display nesting; same result for existing/generated overviews |
-| R04 | Add first/remove last historical child | Recalculate umbrella status, direct-song flags and caches |
+| R04 | Add first/remove last member | Recalculate umbrella status, direct-song flags and caches |
 | R05 | Brittany contains Breton traditional music and Breton rock | Both accessible; overview not restricted to traditional culture |
 | R06 | Song → Breton rock and Brittany; Breton rock → Brittany → France | Remove redundant direct song/genre links only with preserved paths; same access, no Brittany refinement flag |
 | R07 | R06 plus independent non-redundant umbrella attribution | Independent refinement flag remains |
