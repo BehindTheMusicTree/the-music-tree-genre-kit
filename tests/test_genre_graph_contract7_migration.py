@@ -6,7 +6,6 @@ from uuid import uuid4
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from the_music_tree_genre_graph import GenreGraph
 
 APP = "the_music_tree_genre_kit"
 BEFORE = (APP, "0027_graph_contract_6")
@@ -65,7 +64,6 @@ def test_conversions_retype_only_gold_overview_edges_and_round_trip():
     assert migration.to_v6(payload(7)) == payload(6)
     assert migration.to_v7(payload(7)) is None
     assert migration.to_v6(payload(6)) is None
-    GenreGraph(payload(7))
 
 
 @pytest.mark.django_db(transaction=True)

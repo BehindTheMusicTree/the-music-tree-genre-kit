@@ -24,8 +24,6 @@ def overview(identity, name, umbrella):
         "id": identity,
         "name": name,
         "isOverview": True,
-        "overviewType": "historical",
-        "overviewProvenance": provenance(),
         "isUmbrella": umbrella,
     }
 
@@ -58,7 +56,7 @@ def test_r19_all_observed_additional_children_drive_umbrella_validation(case):
             for destination in (parent, other)
         )
     payload = {
-        "contractVersion": 7,
+        "contractVersion": 8,
         "curationExportedOn": "2026-11-14T00:00:00Z",
         "nodes": nodes,
         "relations": edges,
@@ -98,7 +96,7 @@ def test_r03_all_four_child_roles_and_display_positions(child_kind, additional):
         edges.append({"childId": child, "parentId": style, "type": "classification", "provenance": provenance()})
     graph = GenreGraph(
         {
-            "contractVersion": 7,
+            "contractVersion": 8,
             "curationExportedOn": "2026-11-14T00:00:00Z",
             "nodes": nodes,
             "relations": edges,

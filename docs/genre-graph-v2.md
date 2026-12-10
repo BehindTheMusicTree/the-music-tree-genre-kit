@@ -9,10 +9,10 @@ consumers are ready.
 
 ## Identities and relations
 
-`contractVersion` (7; contracts 4 to 6 are rejected with "Invalid graph contract"), `curationExportedOn`, `nodes`, `relations` and `globalRoots`
+`contractVersion` (8; contracts 4 to 7 are rejected with "Invalid graph contract"), `curationExportedOn`, `nodes`, `relations` and `globalRoots`
 are required. An explicitly empty root list is valid; a missing
 configuration fails. Identities are QIDs or persistent `LOCAL:` identities,
-independent of the label and of the display parent. Every node carries a required boolean `isOverview`; a node with `isOverview: false` is a genre, and the overview fields (`overviewType`, `overviewProvenance`) are accepted only when it is `true`; `isUmbrella` is required on an overview and optional on a genre (absent means `false`).
+independent of the label and of the display parent. Every node carries a required boolean `isOverview`; a node with `isOverview: false` is a genre. An overview has no type or provenance field (contract 8 removes `overviewType` and `overviewProvenance`); `isUmbrella` is required on an overview and must match its membership children, and is optional on a genre (absent means `false`).
 
 | Child → parent relation | Scope | Role |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ classification alone yields no influence. `classification` and `derivation` may
 coexist on the same directed pair. Only a lineage edge counts toward
 classification parent cardinality and grants access to the parent.
 
-Use `the-music-tree-genre-graph` 0.8.0 or later with this contract. Upgrade the graph
+Use `the-music-tree-genre-graph` 0.11.0 or later with this contract. Upgrade the graph
 package explicitly if it is resolved independently of the Django kit. Regenerate
 older snapshots that pair derivation with explicit influence before validating them
 with the new runtime. Replay an affected archived revision under its original
@@ -51,7 +51,7 @@ A regional expression is a regional genre classified under its style. This
 classification replaces the former `expression_style` relation. Contract 4
 removed `anchoring` and the `expression` node kind; contract 5 replaces
 `regional_membership` with `classification` to an overview and renames
-`canonicalRoots` to `globalRoots` and the `canonical` state to `global`. Contract 6 replaces the node `kind` by the required boolean `isOverview`; an overview is always `regional` and is its own region. Contract 7 adds the `succession` relation: a historical overview points to the overview that replaced it (the USSR to Russia). It is not containment, so the "broader than its classification parent" check and the overview `isUmbrella` rule ignore it, while access, selection, normalization and region reduction climb it like a membership.
+`canonicalRoots` to `globalRoots` and the `canonical` state to `global`. Contract 6 replaces the node `kind` by the required boolean `isOverview`; an overview is always `regional` and is its own region. Contract 7 adds the `succession` relation: a historical overview points to the overview that replaced it (the USSR to Russia). It is not containment, so the "broader than its classification parent" check and the overview `isUmbrella` rule ignore it, while access, selection, normalization and region reduction climb it like a membership. Contract 8 removes `overviewType` and `overviewProvenance`; an overview is umbrella exactly when it has a membership child.
 
 Relations and global roots carry `decisionId`, `source` and `rationale`.
 `displayParentId`, when present, designates a classification parent (or an
@@ -115,10 +115,7 @@ country}` keeps both while `{Country, Bluegrass}` keeps Bluegrass. The topmost
 nodes are examined first, so the result does not depend on input order.
 Normalization precedes the computation of the directly attributed overviews that remain "to refine".
 
-A `current` overview is always umbrella. A `historical` overview is umbrella
-exactly when it has an accepted regional child, regardless of its display parent
-and of the number of songs. The type and its provenance are explicit. A supplied
-`isUmbrella` flag that contradicts this is rejected.
+An overview is umbrella exactly when it has an accepted `membership` child (a genre or an overview classified under it), regardless of its display parent and of the number of songs. Overviews carry no type or provenance, and a childless overview is not umbrella, even if it was `current` before contract 8. A supplied `isUmbrella` flag that contradicts this is rejected.
 
 A genre may also be umbrella. Its flag is curated, never derived from its children,
 but an umbrella genre must have at least one `classification` child: an umbrella
@@ -287,6 +284,15 @@ retypes every `succession` to `classification` (dropping one that duplicates a c
 recomputes `isUmbrella`. Stored access rows are recomputed by the next publication.
 The criteria tree name `canonical` is now `global`; the criteria table belongs to the
 consumer, which needs its own migration (see the fixture application's `0027`).
+
+Migration `0032` converts stored datasets and archived revisions from contract 7 to contract 8 in place:
+`overviewType` and `overviewProvenance` are removed from every overview, and each overview's `isUmbrella` is
+recomputed from its membership children, so a `current` overview without members stops being umbrella. The dataset
+`contract_version` and the `is_umbrella` column of the nodes present in the current revision are then resynced;
+inactive nodes absent from it are left as they are, and `replace_graph` rewrites them on reactivation. Neither
+`revision` nor `membership_revision` changes, as in `0026` to `0028`. Reversing it restores every overview as
+`historical` with provenance `migration:0032-reverse`. This is lossy: the original types and provenances are not
+recoverable. The flags are unchanged, since a historical overview is umbrella exactly when it has members.
 
 Migration `0024` removes restricted access rows that are absent from extended access and changes
 the membership revision of affected datasets. It is irreversible; restore a database backup to

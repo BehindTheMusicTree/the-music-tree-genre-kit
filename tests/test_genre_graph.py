@@ -6,7 +6,7 @@ from itertools import permutations
 from pathlib import Path
 
 import pytest
-from the_music_tree_genre_graph import GenreGraph, GraphValidationError
+from the_music_tree_genre_graph import GenreGraph, GraphValidationError, with_derived_umbrellas
 
 
 @pytest.fixture
@@ -34,15 +34,8 @@ def genre(key):
     return {"id": ref(key), "name": key, "isOverview": False}
 
 
-def overview(key, umbrella=True, overview_type="current"):
-    return {
-        "id": ref(key),
-        "name": key,
-        "isOverview": True,
-        "overviewType": overview_type,
-        "overviewProvenance": provenance(key),
-        "isUmbrella": umbrella,
-    }
+def overview(key, umbrella=False):
+    return {"id": ref(key), "name": key, "isOverview": True, "isUmbrella": umbrella}
 
 
 def test_c02_state_and_edge_kinds(payload):
@@ -98,7 +91,7 @@ def test_c03_child_broader_than_its_parent_is_rejected(payload):
 
 def test_c03_partial_overlap_or_disjoint_regions_are_expressions(payload):
     payload["nodes"].append(genre("belgian-reggae"))
-    payload["nodes"].append(overview("belgium"))
+    payload["nodes"].append(overview("belgium", umbrella=True))
     payload["relations"].extend(
         [
             relation("belgium", "world"),
@@ -144,7 +137,7 @@ def test_c04_listed_root_cannot_be_a_regional_member(payload):
 def test_c05_explicit_empty_roots_is_valid():
     graph = GenreGraph(
         {
-            "contractVersion": 7,
+            "contractVersion": 8,
             "curationExportedOn": "2026-11-14T00:00:00Z",
             "globalRoots": [],
             "relations": [],
@@ -335,6 +328,15 @@ def test_r01_r02_r03_r20_umbrella_uses_all_accepted_children(payload):
     assert GenreGraph(payload).children(ref("ancient-rome"), "membership") == {ref("breton-rock")}
 
 
+def test_childless_overview_is_not_an_umbrella(payload):
+    graph = GenreGraph(payload)
+    assert graph.node(ref("usa"))["isUmbrella"] is False
+    assert graph.refinement_nodes([ref("usa")]) == frozenset()
+    node(payload, "usa")["isUmbrella"] = True
+    with pytest.raises(GraphValidationError, match="Contradictory isUmbrella on LOCAL:usa: expected False"):
+        GenreGraph(payload)
+
+
 def test_curated_umbrella_genre_needs_a_classification_child(payload):
     node(payload, "reggae")["isUmbrella"] = True
     node(payload, "dub")["isUmbrella"] = False
@@ -481,8 +483,8 @@ def test_hip_hop_chain_widens_then_narrows_regions(payload):
             genre("european-hip-hop"),
             genre("french-rap"),
             genre("rap-marseillais"),
-            overview("europe"),
-            overview("marseille"),
+            overview("europe", umbrella=True),
+            overview("marseille", umbrella=True),
         ]
     )
     payload["globalRoots"].append({"nodeId": ref("hip-hop"), "provenance": provenance("hip-hop-root")})
@@ -578,8 +580,6 @@ def test_r17_goryeo_child_with_another_display_parent_is_not_a_leaf(payload):
                 "id": ref(key),
                 "name": label,
                 "isOverview": True,
-                "overviewType": "historical",
-                "overviewProvenance": provenance(key),
                 "isUmbrella": umbrella,
             }
         )
@@ -604,8 +604,6 @@ def test_r18_named_structural_witnesses_reuse_one_identity_with_parallel_parents
             "id": ref(key),
             "name": key,
             "isOverview": True,
-            "overviewType": "historical",
-            "overviewProvenance": provenance(key),
             "isUmbrella": False,
             "displayParentId": ref("france"),
         }
@@ -704,6 +702,35 @@ def test_merged_overview_recomputes_umbrella(payload):
     merged = GenreGraph(payload).merged(ref("brittany"), ref("ancient-rome"), merge_provenance())
     assert merged.node(ref("ancient-rome"))["isUmbrella"] is True
     assert merged.children(ref("ancient-rome"), "membership") == {ref("breton-rock")}
+
+
+def test_merged_overview_without_remaining_members_is_not_an_umbrella(payload):
+    payload["nodes"].extend([overview("c"), overview("p", umbrella=True)])
+    payload["relations"].append(relation("c", "p"))
+    merged = GenreGraph(payload).merged(ref("c"), ref("p"), merge_provenance())
+    assert merged.node(ref("p"))["isUmbrella"] is False
+
+
+def test_overview_with_only_overview_members_is_an_umbrella(payload):
+    graph = GenreGraph(payload)
+    assert graph.node(ref("world"))["isUmbrella"] is True
+    node(payload, "world")["isUmbrella"] = False
+    with pytest.raises(GraphValidationError, match="Contradictory isUmbrella on LOCAL:world: expected True"):
+        GenreGraph(payload)
+
+
+def test_with_derived_umbrellas_derives_overviews_and_keeps_genres(payload):
+    node(payload, "usa")["isUmbrella"] = True
+    node(payload, "world")["isUmbrella"] = False
+    node(payload, "reggae")["isUmbrella"] = True
+    before = deepcopy(payload)
+    derived = with_derived_umbrellas(payload)
+    assert payload == before
+    flags = {item["id"]: item.get("isUmbrella") for item in derived["nodes"]}
+    assert flags[ref("usa")] is False
+    assert flags[ref("world")] is True
+    assert flags[ref("reggae")] is True
+    GenreGraph(derived)
 
 
 def test_merged_keeps_the_target_genre_umbrella_flag(payload):
@@ -902,14 +929,17 @@ def test_contract_6_requires_is_overview_on_every_node(payload):
         GenreGraph(payload)
 
 
-def test_contract_5_is_rejected(payload):
-    payload["contractVersion"] = 5
+@pytest.mark.parametrize("version", [5, 7])
+def test_older_contracts_are_rejected(payload, version):
+    payload["contractVersion"] = version
     with pytest.raises(GraphValidationError, match="Invalid graph contract"):
         GenreGraph(payload)
 
 
-def test_genre_cannot_carry_overview_fields(payload):
-    node(payload, "dub")["overviewType"] = "current"
+@pytest.mark.parametrize("key", ["dub", "usa"])
+@pytest.mark.parametrize(("field", "value"), [("overviewType", "current"), ("overviewProvenance", provenance("x"))])
+def test_overview_fields_are_rejected_in_contract_8(payload, key, field, value):
+    node(payload, key)[field] = value
     with pytest.raises(GraphValidationError, match="Invalid graph contract"):
         GenreGraph(payload)
 
@@ -931,11 +961,11 @@ def test_state_rejects_an_unknown_identity(payload):
 def succession_payload(extra_nodes=(), extra_relations=(), succession_kind="succession"):
     """R (Russia, current), U (USSR, historical), E under U, RE a Russian expression of E."""
     return {
-        "contractVersion": 7,
+        "contractVersion": 8,
         "curationExportedOn": "2026-11-14T00:00:00Z",
         "nodes": [
-            overview("r"),
-            overview("u", overview_type="historical"),
+            overview("r", umbrella=True),
+            overview("u", umbrella=True),
             genre("e"),
             genre("re"),
             *extra_nodes,
@@ -970,10 +1000,10 @@ def test_succession_case_validates_where_a_classification_was_broader():
     assert graph.normalize_attributions(map(ref, ["r", "e"])) == {ref("e")}
 
 
-def test_historical_overview_with_only_succession_children_is_not_an_umbrella():
-    extra = [overview("u2", umbrella=False, overview_type="historical")]
+def test_overview_with_only_succession_children_is_not_an_umbrella():
+    extra = [overview("u2", umbrella=False)]
     GenreGraph(succession_payload(extra, [relation("u2", "r", "succession")]))
-    extra = [overview("u2", umbrella=True, overview_type="historical")]
+    extra = [overview("u2", umbrella=True)]
     with pytest.raises(GraphValidationError, match="Contradictory isUmbrella"):
         GenreGraph(succession_payload(extra, [relation("u2", "r", "succession")]))
 
@@ -1008,7 +1038,7 @@ def test_succession_display_parent():
 
 
 def test_succession_reduces_genre_memberships_but_not_overview_ones():
-    extra = [genre("g"), genre("c"), overview("x", umbrella=False, overview_type="historical")]
+    extra = [genre("g"), genre("c"), overview("x")]
     relations = [
         relation("g", "u"),
         relation("g", "r"),
@@ -1042,7 +1072,7 @@ def test_merging_a_predecessor_into_its_successor_drops_the_succession():
 
 
 def test_merge_that_turns_a_succession_into_a_classification_keeps_the_classification():
-    extra = [overview("u3", umbrella=False, overview_type="historical")]
+    extra = [overview("u3")]
     relations = [relation("u3", "r"), relation("u3", "u", "succession")]
     graph = GenreGraph(succession_payload(extra, relations))
     merged = graph.merged(ref("u"), ref("r"), provenance("merge"))

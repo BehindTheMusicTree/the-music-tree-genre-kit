@@ -10,6 +10,8 @@ Contract 5 mapping: `regional_membership` became `classification` to an overview
 
 Contract 6 mapping: the node `kind` became the required boolean `isOverview`, and an overview is `regional` with itself as its only region.
 
+Contract 8 mapping: `overviewType` and `overviewProvenance` were removed. An overview is umbrella exactly when it has a membership child, so a childless overview that was `current` in contract 7 is no longer umbrella (R01 below).
+
 | ID | Fixture | Attendu |
 | --- | --- | --- |
 | C01 | Genre outside every listed root, with and without a region | Regional genre reaching no overview rejected; listing it as a root makes it global |
@@ -33,9 +35,9 @@ Contract 6 mapping: the node `kind` became the required boolean `isOverview`, an
 | M14 | Locally concentrated global style; widely distributed non-global expression | Popularity/geographic reach alone does not change curated status |
 | M15 | French dub as regional grouping without an autonomous-subgenre assertion | Regional scoped access works without manufacturing a new stylistic claim |
 | M16 | Roots concept anchored in Jamaica, plus a distinct Jamaican roots expression | Anchoring does not duplicate the global concept; narrower expression has distinct scope; no global-song leakage or double counts |
-| R01 | Current overview with no children, with/without a direct song | Valid export, always umbrella; direct song flagged when present |
-| R02 | Historical overview with no children, including Ancient Rome fixture | Non-umbrella; matching/direct attribution allowed without automatic refinement flag |
-| R03 | Historical overview with one child, parameterized over all four child types and main/additional parent | Umbrella regardless of display nesting; same result for existing/generated overviews |
+| R01 | Overview with no children, with/without a direct song | Valid export, non-umbrella (no member); direct song flagged when present |
+| R02 | Overview with no children, including Ancient Rome fixture | Non-umbrella; matching/direct attribution allowed without automatic refinement flag |
+| R03 | Overview with one child, parameterized over all four child types and main/additional parent | Umbrella regardless of display nesting; same result for existing/generated overviews |
 | R04 | Add first/remove last historical child | Recalculate umbrella status, direct-song flags and caches |
 | R05 | Brittany contains Breton traditional music and Breton rock | Both accessible; overview not restricted to traditional culture |
 | R06 | Song → Breton rock and Brittany; Breton rock → Brittany → France | Remove redundant direct song/genre links only with preserved paths; same access, no Brittany refinement flag |
