@@ -9,6 +9,13 @@ Entries before the release-please adoption were written manually. Changes that r
 (`hear-the-music-tree-api`, `grow-the-music-tree-api`) to update its own code are marked as breaking
 (`feat!:` / `BREAKING CHANGE:`).
 
+## [0.81.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.80.0...v0.81.0) (2026-12-10)
+
+
+### Features
+
+* **playlist:** order genre playlist tracks by track id ([#394](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/issues/394)) ([cfa14bf](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/commit/cfa14bfa1f00f1d1eef134e9b5233f1df3234509))
+
 ## [0.80.0](https://github.com/BehindTheMusicTree/the-music-tree-genre-kit/compare/v0.79.0...v0.80.0) (2026-12-07)
 
 
